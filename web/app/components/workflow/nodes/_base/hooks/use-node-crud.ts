@@ -1,3 +1,4 @@
+import type { GraphMutationOptions } from '../../../collaboration/core/collaboration-manager'
 import type { CommonNodeType } from '@/app/components/workflow/types'
 import { useCallback, useEffect, useRef } from 'react'
 import { useNodeDataUpdate } from '../../../hooks/use-node-data-update'
@@ -11,11 +12,8 @@ const useNodeCrud = <T>(id: string, data: CommonNodeType<T>) => {
   }, [handleNodeDataUpdateWithSyncDraft])
 
   const setInputs = useCallback(
-    (newInputs: CommonNodeType<T>) => {
-      updateRef.current({
-        id,
-        data: newInputs,
-      })
+    (newInputs: CommonNodeType<T>, options?: GraphMutationOptions) => {
+      updateRef.current({ id, data: newInputs }, options)
     },
     [id],
   )

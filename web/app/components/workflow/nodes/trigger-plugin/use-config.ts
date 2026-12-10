@@ -147,7 +147,7 @@ const useConfig = (id: string, payload: PluginTriggerNodeType) => {
       draft.event_parameters = triggerParameterValue
       draft.config = triggerParameterValue
     })
-    doSetInputs(newInputs)
+    doSetInputs(newInputs, { origin: 'sys:hydrate' })
   }, [doSetInputs, event_parameters, inputs, triggerParameterSchema, triggerParameterValue])
 
   const setTriggerParameterValue = useCallback(

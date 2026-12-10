@@ -25,6 +25,11 @@ import { v4 as uuid4 } from 'uuid'
 import { isExternalAgentWorkflowPreviewData } from '@/features/agent-v2/external-agent/workflow-preview/types'
 import { EventEmitter } from './event-emitter'
 import {
+  projectValidGraph,
+  sanitizeEdgeForBroadcast,
+  sanitizeNodeForBroadcast,
+} from './graph-projection'
+import {
   emitWithAuthGuard,
   isDefaultSocketUrl,
   isUnauthorizedAck,
@@ -71,6 +76,14 @@ type ReactFlowStore = {
     setEdges: (edges: Edge[]) => void
   }
 }
+
+export type GraphMutationOptions = {
+  source?: string
+  origin?: string
+}
+
+type UndoRedoState = { canUndo: boolean; canRedo: boolean }
+type HistoryState = UndoRedoState & { appId: string | null }
 
 type CollaborationEventPayload = {
   type: CollaborationUpdate['type']
@@ -191,6 +204,10 @@ export class CollaborationManager {
   private connectGeneration = 0
   private doc: LoroDoc | null = null
   private undoManager: UndoManager | null = null
+  private historyEvents = new EventEmitter()
+  private historyState: HistoryState = { appId: null, canUndo: false, canRedo: false }
+  private undoGroup: (() => void) | undefined
+  private pendingSelectionAfterHistory: string | null = null
   private provider: CRDTProvider | null = null
   private nodesMap: LoroMap<Record<string, Value>> | null = null
   private edgesMap: LoroMap<Record<string, Value>> | null = null
@@ -418,15 +435,6 @@ export class CollaborationManager {
     return attached as LoroList<unknown>
   }
 
-  private exportNode(nodeId: string): Node {
-    const container = this.getNodeContainer(nodeId)
-    const json = container.toJSON() as Node
-    return {
-      ...json,
-      data: json.data || {},
-    }
-  }
-
   private populateNodeContainer(container: LoroMap<Record<string, Value>>, node: Node): void {
     const listFields = new Set(['variables', 'parameters'])
     container.set('id', node.id)
@@ -595,28 +603,59 @@ export class CollaborationManager {
   setNodes = (
     oldNodes: Node[],
     newNodes: Node[],
-    source = 'collaboration-manager:setNodes',
+    options: GraphMutationOptions | string = {},
   ): void => {
-    if (!this.doc || !this.canApplyLocalGraphMutation()) return
+    if (!this.doc || !this.canWriteGraph()) return
 
-    // Don't track operations during undo/redo to prevent loops
-    if (this.isUndoRedoInProgress) return
-
+    const { source = 'collaboration-manager:setNodes', origin = 'user' } =
+      typeof options === 'string' ? { source: options } : options
     this.seedCrdtGraphFromReactFlowIfNeeded()
     this.captureSetNodesAnomaly(oldNodes, newNodes, source)
     this.syncNodes(oldNodes, newNodes)
-    this.doc.commit()
+    this.doc.commit({ origin })
+    this.emitUndoRedoStateChange()
   }
 
-  setEdges = (oldEdges: Edge[], newEdges: Edge[]): void => {
-    if (!this.doc || !this.canApplyLocalGraphMutation()) return
-
-    // Don't track operations during undo/redo to prevent loops
-    if (this.isUndoRedoInProgress) return
+  setEdges = (
+    oldEdges: Edge[],
+    newEdges: Edge[],
+    { origin = 'user' }: GraphMutationOptions = {},
+  ): void => {
+    if (!this.doc || !this.canWriteGraph()) return
 
     this.seedCrdtGraphFromReactFlowIfNeeded()
     this.syncEdges(oldEdges, newEdges)
-    this.doc.commit()
+    this.doc.commit({ origin })
+    this.emitUndoRedoStateChange()
+  }
+
+  setGraph = (
+    nodes: Node[],
+    edges: Edge[],
+    { source = 'collaboration-manager:setGraph', origin = 'user' }: GraphMutationOptions = {},
+  ): void => {
+    if (!this.doc || !this.canWriteGraph()) return
+
+    this.seedCrdtGraphFromReactFlowIfNeeded()
+    const state = this.reactFlowStore?.getState()
+    const current = state
+      ? { nodes: state.getNodes(), edges: state.getEdges() }
+      : projectValidGraph(this.getNodes(), this.getEdges())
+    const oldNodes = current.nodes.map(sanitizeNodeForBroadcast)
+    const newNodes = nodes.map(sanitizeNodeForBroadcast)
+    this.captureSetNodesAnomaly(oldNodes, newNodes, source)
+    this.syncNodes(oldNodes, newNodes)
+    this.syncEdges(current.edges.map(sanitizeEdgeForBroadcast), edges.map(sanitizeEdgeForBroadcast))
+    this.doc.commit({ origin })
+    this.emitUndoRedoStateChange()
+  }
+
+  private canWriteGraph(): boolean {
+    return (
+      !this.isUndoRedoInProgress &&
+      !this.localDraftFallbackActive &&
+      this.canApplyLocalGraphMutation()
+    )
   }
 
   destroy = (): void => {
@@ -650,7 +689,8 @@ export class CollaborationManager {
   private initializeCrdt(socket: Socket): void {
     const { CRDTProvider, LoroDoc, UndoManager } = this.getCrdtRuntime()
     this.provider?.destroy()
-    this.undoManager = null
+    this.endUndoGroup()
+    this.undoManager?.free()
     this.doc = new LoroDoc()
     this.nodesMap = this.doc.getMap('nodes') as LoroMap<Record<string, Value>>
     this.edgesMap = this.doc.getMap('edges') as LoroMap<Record<string, Value>>
@@ -661,56 +701,21 @@ export class CollaborationManager {
 
     this.undoManager = new UndoManager(this.doc, {
       maxUndoSteps: 100,
-      mergeInterval: 500,
-      excludeOriginPrefixes: [],
-      onPush: (_isUndo, _range, _event) => {
+      mergeInterval: 0,
+      excludeOriginPrefixes: ['sys:'],
+      onPush: () => {
         const selectedNode = this.reactFlowStore
           ?.getState()
           .getNodes()
           .find((n: Node) => n.data?.selected)
 
-        setTimeout(() => {
-          this.eventEmitter.emit('undoRedoStateChange', {
-            canUndo: this.undoManager?.canUndo() || false,
-            canRedo: this.undoManager?.canRedo() || false,
-          })
-        }, 0)
-
         return {
-          value: {
-            selectedNodeId: selectedNode?.id || null,
-            timestamp: Date.now(),
-          },
+          value: selectedNode?.id ?? null,
           cursors: [],
         }
       },
-      onPop: (_isUndo, value, _counterRange) => {
-        if (
-          value?.value &&
-          typeof value.value === 'object' &&
-          'selectedNodeId' in value.value &&
-          this.reactFlowStore
-        ) {
-          const selectedNodeId = (value.value as { selectedNodeId?: string | null }).selectedNodeId
-          if (selectedNodeId) {
-            const state = this.reactFlowStore.getState()
-            const { setNodes } = state
-            const nodes = state.getNodes()
-            const newNodes = nodes.map((n: Node) => ({
-              ...n,
-              data: {
-                ...n.data,
-                selected: n.id === selectedNodeId,
-              },
-            }))
-            this.captureSetNodesAnomaly(
-              nodes,
-              newNodes,
-              'reactflow-native:undo-redo-selection-restore',
-            )
-            setNodes(newNodes)
-          }
-        }
+      onPop: (_isUndo, { value }) => {
+        this.pendingSelectionAfterHistory = typeof value === 'string' ? value : null
       },
     })
 
@@ -722,6 +727,7 @@ export class CollaborationManager {
       this.shouldImportSnapshot,
     )
     this.setupSubscriptions()
+    this.emitUndoRedoStateChange()
   }
 
   private handleSnapshotImported = (): void => {
@@ -835,6 +841,8 @@ export class CollaborationManager {
     this.crdtGeneration += 1
     this.rejectPendingWorkflowSyncRequests(new Error('Collaboration connection closed.'))
     this.provider?.destroy()
+    this.endUndoGroup()
+    this.undoManager?.free()
     this.undoManager = null
     this.doc = null
     this.provider = null
@@ -862,10 +870,17 @@ export class CollaborationManager {
       this.connectGeneration += 1
     }
     this.eventEmitter.removeAllListeners()
+    this.emitUndoRedoStateChange()
   }
 
   isConnected(): boolean {
     return this.currentAppId ? webSocketClient.isConnected(this.currentAppId) : false
+  }
+
+  hasActiveDraftSession(appId: string): boolean {
+    return (
+      this.currentAppId === appId && this.undoManager !== null && !this.localDraftFallbackActive
+    )
   }
 
   async getOnlineUserAvatars(appId: string): Promise<Record<string, string>> {
@@ -889,8 +904,15 @@ export class CollaborationManager {
   }
 
   getNodes(): Node[] {
-    if (!this.nodesMap) return []
-    return Array.from(this.nodesMap.keys()).map((id) => this.exportNode(id as string))
+    const nodesMap = this.nodesMap
+    if (!nodesMap) return []
+
+    const { LoroMap } = this.getCrdtRuntime()
+    return nodesMap.keys().map((id) => {
+      const value = nodesMap.get(id)
+      const node = (value instanceof LoroMap ? value.toJSON() : value) as Node
+      return { ...node, data: node.data || {} }
+    })
   }
 
   getEdges(): Edge[] {
@@ -925,6 +947,7 @@ export class CollaborationManager {
     this.pendingInitialSync = false
     webSocketClient.disconnect(appId)
     this.emitGraphReadyState()
+    this.emitUndoRedoStateChange()
   }
 
   private emitGraphReadyState(): void {
@@ -988,7 +1011,7 @@ export class CollaborationManager {
     const state = this.reactFlowStore.getState()
     this.syncNodes(this.getNodes(), state.getNodes())
     this.syncEdges(this.getEdges(), state.getEdges())
-    this.doc.commit()
+    this.doc.commit({ origin: 'sys:reload' })
     this.clearInitialSyncRetry()
     this.crdtTrusted = true
     this.awaitingSnapshotImport = false
@@ -1000,13 +1023,13 @@ export class CollaborationManager {
   }
 
   replaceGraphFromCommittedDraft(appId: string, nodes: Node[], edges: Edge[]): boolean {
-    if (this.currentAppId !== appId || !this.doc || !this.canApplyLocalGraphMutation()) return false
+    if (!this.doc || !this.hasActiveDraftSession(appId) || !this.canWriteGraph()) return false
 
     // A server-side import or restore replaces the whole draft. Its graph must also replace
     // the CRDT snapshot before a visibility refresh or page close can persist the old graph.
     this.syncNodes(this.getNodes(), nodes)
     this.syncEdges(this.getEdges(), edges)
-    this.doc.commit()
+    this.doc.commit({ origin: 'sys:reset' })
     this.clearUndoStack()
     return true
   }
@@ -1238,10 +1261,21 @@ export class CollaborationManager {
     })
   }
 
-  onUndoRedoStateChange(
-    callback: (state: { canUndo: boolean; canRedo: boolean }) => void,
-  ): () => void {
-    return this.eventEmitter.on('undoRedoStateChange', callback)
+  getUndoRedoState = (): HistoryState => this.historyState
+
+  onUndoRedoStateChange = (callback: (state: UndoRedoState) => void): (() => void) => {
+    return this.historyEvents.on('undoRedoStateChange', callback)
+  }
+
+  private emitUndoRedoStateChange(): void {
+    const appId = this.localDraftFallbackActive ? null : this.currentAppId
+    const canUndo = this.canUndo()
+    const canRedo = this.canRedo()
+    const previous = this.historyState
+    if (previous.appId !== appId || previous.canUndo !== canUndo || previous.canRedo !== canRedo)
+      this.historyState = { appId, canUndo, canRedo }
+
+    this.historyEvents.emit('undoRedoStateChange', { canUndo, canRedo })
   }
 
   onHistoryAction(
@@ -1261,6 +1295,7 @@ export class CollaborationManager {
   }
 
   emitRestoreComplete(data: RestoreCompleteData): void {
+    if (data.success) this.clearUndoStack()
     if (!this.currentAppId || !webSocketClient.isConnected(this.currentAppId)) return
 
     this.sendCollaborationEvent({
@@ -1286,85 +1321,40 @@ export class CollaborationManager {
     return this.isLeader
   }
 
-  // Collaborative undo/redo methods
   undo(): boolean {
-    if (!this.undoManager) return false
-
-    const canUndo = this.undoManager.canUndo()
-    if (canUndo) {
-      this.isUndoRedoInProgress = true
-      const result = this.undoManager.undo()
-
-      // After undo, manually update React state from CRDT without triggering collaboration
-      const reactFlowStore = this.reactFlowStore
-      if (result && reactFlowStore) {
-        requestAnimationFrame(() => {
-          // Get ReactFlow's native setters, not the collaborative ones
-          const state = reactFlowStore.getState()
-          const previousNodes = state.getNodes()
-          const updatedNodes = this.mergeLocalNodeState(this.getNodes())
-          const updatedEdges = this.getEdges()
-          // Call ReactFlow's native setters directly to avoid triggering collaboration
-          this.captureSetNodesAnomaly(previousNodes, updatedNodes, 'reactflow-native:undo-apply')
-          state.setNodes(updatedNodes)
-          state.setEdges(updatedEdges)
-
-          this.isUndoRedoInProgress = false
-
-          // Emit event to update UI button states
-          this.eventEmitter.emit('undoRedoStateChange', {
-            canUndo: this.undoManager?.canUndo() || false,
-            canRedo: this.undoManager?.canRedo() || false,
-          })
-        })
-      } else {
-        this.isUndoRedoInProgress = false
-      }
-
-      return result
-    }
-
-    return false
+    return this.applyHistory('undo')
   }
 
   redo(): boolean {
-    if (!this.undoManager) return false
+    return this.applyHistory('redo')
+  }
 
-    const canRedo = this.undoManager.canRedo()
-    if (canRedo) {
+  private applyHistory(action: 'undo' | 'redo'): boolean {
+    if (this.isUndoRedoInProgress) return false
+
+    try {
+      const manager = this.undoManager
+      if (!manager || !this.canWriteGraph()) return false
+
+      this.endUndoGroup()
       this.isUndoRedoInProgress = true
-      const result = this.undoManager.redo()
-
-      // After redo, manually update React state from CRDT without triggering collaboration
-      const reactFlowStore = this.reactFlowStore
-      if (result && reactFlowStore) {
-        requestAnimationFrame(() => {
-          // Get ReactFlow's native setters, not the collaborative ones
-          const state = reactFlowStore.getState()
-          const previousNodes = state.getNodes()
-          const updatedNodes = this.mergeLocalNodeState(this.getNodes())
-          const updatedEdges = this.getEdges()
-          // Call ReactFlow's native setters directly to avoid triggering collaboration
-          this.captureSetNodesAnomaly(previousNodes, updatedNodes, 'reactflow-native:redo-apply')
-          state.setNodes(updatedNodes)
-          state.setEdges(updatedEdges)
-
-          this.isUndoRedoInProgress = false
-
-          // Emit event to update UI button states
-          this.eventEmitter.emit('undoRedoStateChange', {
-            canUndo: this.undoManager?.canUndo() || false,
-            canRedo: this.undoManager?.canRedo() || false,
-          })
-        })
-      } else {
-        this.isUndoRedoInProgress = false
+      const canApply = action === 'undo' ? () => manager.canUndo() : () => manager.canRedo()
+      while (canApply()) {
+        this.pendingSelectionAfterHistory = null
+        if (manager[action]()) {
+          this.applyProjectedGraph(
+            `reactflow-native:${action}-apply`,
+            this.pendingSelectionAfterHistory,
+          )
+          return true
+        }
       }
-
-      return result
+      return false
+    } finally {
+      this.pendingSelectionAfterHistory = null
+      this.isUndoRedoInProgress = false
+      this.emitUndoRedoStateChange()
     }
-
-    return false
   }
 
   canUndo(): boolean {
@@ -1378,8 +1368,27 @@ export class CollaborationManager {
   }
 
   clearUndoStack(): void {
-    if (!this.undoManager) return
-    this.undoManager.clear()
+    this.endUndoGroup()
+    this.undoManager?.clear()
+    this.emitUndoRedoStateChange()
+  }
+
+  startUndoGroup(): (() => void) | undefined {
+    if (!this.undoManager || this.undoGroup || !this.canWriteGraph()) return
+
+    this.undoManager.groupStart()
+    const end = () => {
+      if (this.undoGroup === end) this.endUndoGroup()
+    }
+    this.undoGroup = end
+    return end
+  }
+
+  endUndoGroup(): void {
+    if (!this.undoGroup) return
+
+    this.undoGroup = undefined
+    this.undoManager?.groupEnd()
   }
 
   private syncNodes(oldNodes: Node[], newNodes: Node[]): void {
@@ -1427,181 +1436,85 @@ export class CollaborationManager {
 
   private setupSubscriptions(): void {
     const generation = this.crdtGeneration
-    this.nodesMap?.subscribe((event: LoroSubscribeEvent) => {
+    const onGraphChange = (source: 'nodes' | 'edges', event: LoroSubscribeEvent) => {
       if (generation !== this.crdtGeneration) return
 
-      const reactFlowStore = this.reactFlowStore
+      const state = this.reactFlowStore?.getState()
       const eventBy = event.by ?? 'unknown'
-      this.recordGraphSyncDiagnostic('nodes_subscribe', 'triggered', undefined, {
+      const stage: GraphSyncDiagnosticStage = `${source}_subscribe`
+      this.recordGraphSyncDiagnostic(stage, 'triggered', undefined, {
         eventBy,
-        hasReactFlowStore: Boolean(reactFlowStore),
+        hasReactFlowStore: Boolean(state),
       })
-
       if (eventBy !== 'import') {
-        this.recordGraphSyncDiagnostic('nodes_subscribe', 'skipped', 'event_by_not_import', {
-          eventBy,
-        })
+        this.recordGraphSyncDiagnostic(stage, 'skipped', 'event_by_not_import', { eventBy })
         return
       }
-
-      if (!reactFlowStore) {
-        this.recordGraphSyncDiagnostic('nodes_subscribe', 'skipped', 'reactflow_store_missing')
+      if (!state) {
+        this.recordGraphSyncDiagnostic(stage, 'skipped', 'reactflow_store_missing')
         return
       }
-
-      // Don't update React nodes during undo/redo to prevent loops
       if (this.isUndoRedoInProgress) {
-        this.recordGraphSyncDiagnostic('nodes_subscribe', 'skipped', 'undo_redo_in_progress')
+        this.recordGraphSyncDiagnostic(stage, 'skipped', 'undo_redo_in_progress')
         return
       }
 
-      this.recordGraphSyncDiagnostic('nodes_subscribe', 'queued', 'raf_scheduled')
+      this.recordGraphSyncDiagnostic(stage, 'queued', 'raf_scheduled')
+      this.startImportLog(source, { nodes: state.getNodes(), edges: state.getEdges() })
+      if (this.pendingGraphImportEmit) {
+        this.recordGraphSyncDiagnostic('schedule_graph_import_emit', 'skipped', 'already_pending')
+        return
+      }
+
+      this.pendingGraphImportEmit = true
+      this.recordGraphSyncDiagnostic('schedule_graph_import_emit', 'queued')
       requestAnimationFrame(() => {
         if (generation !== this.crdtGeneration) return
 
-        const state = reactFlowStore.getState()
-        const previousNodes: Node[] = state.getNodes()
-        const previousEdges: Edge[] = state.getEdges()
-        this.startImportLog('nodes', { nodes: previousNodes, edges: previousEdges })
-        const previousNodeMap = new Map(previousNodes.map((node) => [node.id, node]))
-        const selectedIds = new Set(
-          previousNodes.filter((node) => node.data?.selected).map((node) => node.id),
-        )
-
+        this.pendingGraphImportEmit = false
         this.pendingInitialSync = false
-
-        const updatedNodes = Array.from(this.nodesMap?.keys() || []).map((nodeId) => {
-          const node = this.exportNode(nodeId as string)
-          const clonedNode: Node = {
-            ...node,
-            data: {
-              ...node.data,
-            },
-          }
-          const clonedNodeData = clonedNode.data as CommonNodeType & Record<string, unknown>
-          const previousNode = previousNodeMap.get(clonedNode.id)
-          if (previousNode?.data) {
-            for (const [key, value] of getLocalNodeDataEntries(node.data, previousNode.data)) {
-              if (key !== 'selected' && !(key in clonedNodeData)) clonedNodeData[key] = value
-            }
-          }
-
-          if (selectedIds.has(clonedNode.id)) clonedNode.data.selected = true
-
-          return clonedNode
-        })
-
-        // Call ReactFlow's native setter directly to avoid triggering collaboration
-        this.captureSetNodesAnomaly(
-          previousNodes,
-          updatedNodes,
-          'reactflow-native:import-nodes-map-subscribe',
-        )
-        state.setNodes(updatedNodes)
-        this.recordGraphSyncDiagnostic('nodes_import_apply', 'applied', undefined, {
-          eventBy,
-          previousNodeCount: previousNodes.length,
-          updatedNodeCount: updatedNodes.length,
-          previousEdgeCount: previousEdges.length,
-          selectedCount: selectedIds.size,
-        })
-
-        this.scheduleGraphImportEmit()
+        this.applyProjectedGraph('reactflow-native:import-graph', null, true)
       })
-    })
-
-    this.edgesMap?.subscribe((event: LoroSubscribeEvent) => {
-      if (generation !== this.crdtGeneration) return
-
-      const reactFlowStore = this.reactFlowStore
-      const eventBy = event.by ?? 'unknown'
-      this.recordGraphSyncDiagnostic('edges_subscribe', 'triggered', undefined, {
-        eventBy,
-        hasReactFlowStore: Boolean(reactFlowStore),
-      })
-
-      if (eventBy !== 'import') {
-        this.recordGraphSyncDiagnostic('edges_subscribe', 'skipped', 'event_by_not_import', {
-          eventBy,
-        })
-        return
-      }
-
-      if (!reactFlowStore) {
-        this.recordGraphSyncDiagnostic('edges_subscribe', 'skipped', 'reactflow_store_missing')
-        return
-      }
-
-      // Don't update React edges during undo/redo to prevent loops
-      if (this.isUndoRedoInProgress) {
-        this.recordGraphSyncDiagnostic('edges_subscribe', 'skipped', 'undo_redo_in_progress')
-        return
-      }
-
-      this.recordGraphSyncDiagnostic('edges_subscribe', 'queued', 'raf_scheduled')
-      requestAnimationFrame(() => {
-        if (generation !== this.crdtGeneration) return
-
-        // Get ReactFlow's native setters, not the collaborative ones
-        const state = reactFlowStore.getState()
-        const previousNodes = state.getNodes()
-        const previousEdges = state.getEdges()
-        this.startImportLog('edges', { nodes: previousNodes, edges: previousEdges })
-        const updatedEdges = this.getEdges()
-
-        this.pendingInitialSync = false
-
-        // Call ReactFlow's native setter directly to avoid triggering collaboration
-        state.setEdges(updatedEdges)
-        this.recordGraphSyncDiagnostic('edges_import_apply', 'applied', undefined, {
-          eventBy,
-          previousNodeCount: previousNodes.length,
-          previousEdgeCount: previousEdges.length,
-          updatedEdgeCount: updatedEdges.length,
-        })
-
-        this.scheduleGraphImportEmit()
-      })
-    })
-  }
-
-  private scheduleGraphImportEmit(): void {
-    if (this.pendingGraphImportEmit) {
-      this.recordGraphSyncDiagnostic('schedule_graph_import_emit', 'skipped', 'already_pending')
-      return
     }
-
-    this.recordGraphSyncDiagnostic('schedule_graph_import_emit', 'queued')
-    this.pendingGraphImportEmit = true
-    const generation = this.crdtGeneration
-    requestAnimationFrame(() => {
-      if (generation !== this.crdtGeneration) return
-
-      const beforeFinalizeNodes = this.getNodes().length
-      const beforeFinalizeEdges = this.getEdges().length
-      this.pendingGraphImportEmit = false
-      this.finalizeImportLog()
-      const mergedNodes = this.mergeLocalNodeState(this.getNodes())
-      const mergedEdges = this.getEdges()
-      this.recordGraphSyncDiagnostic('graph_import_emit', 'emitted', undefined, {
-        mergedNodeCount: mergedNodes.length,
-        mergedEdgeCount: mergedEdges.length,
-        crdtNodeCountBeforeFinalize: beforeFinalizeNodes,
-        crdtEdgeCountBeforeFinalize: beforeFinalizeEdges,
-      })
-      this.eventEmitter.emit('graphImport', {
-        nodes: mergedNodes,
-        edges: mergedEdges,
-      })
-    })
+    this.nodesMap?.subscribe((event) => onGraphChange('nodes', event))
+    this.edgesMap?.subscribe((event) => onGraphChange('edges', event))
   }
 
   refreshGraphSynchronously(): void {
-    const mergedNodes = this.mergeLocalNodeState(this.getNodes())
-    this.eventEmitter.emit('graphImport', {
-      nodes: mergedNodes,
-      edges: this.getEdges(),
-    })
+    this.applyProjectedGraph('reactflow-native:refresh-graph')
+  }
+
+  private applyProjectedGraph(
+    source: string,
+    selectedNodeId: string | null = null,
+    isImport = false,
+  ): void {
+    const graph = projectValidGraph(this.mergeLocalNodeState(this.getNodes()), this.getEdges())
+    if (selectedNodeId && graph.nodes.some((node) => node.id === selectedNodeId)) {
+      graph.nodes = graph.nodes.map((node) => ({
+        ...node,
+        data: { ...node.data, selected: node.id === selectedNodeId },
+      }))
+    }
+
+    const state = this.reactFlowStore?.getState()
+    if (state) {
+      const oldNodes = state.getNodes()
+      if (!isEqual(oldNodes, graph.nodes)) {
+        this.captureSetNodesAnomaly(oldNodes, graph.nodes, source)
+        state.setNodes(graph.nodes)
+      }
+      if (!isEqual(state.getEdges(), graph.edges)) state.setEdges(graph.edges)
+    }
+
+    if (isImport) {
+      this.finalizeImportLog()
+      this.recordGraphSyncDiagnostic('graph_import_emit', 'emitted', undefined, {
+        mergedNodeCount: graph.nodes.length,
+        mergedEdgeCount: graph.edges.length,
+      })
+    }
+    this.eventEmitter.emit('graphImport', graph)
   }
 
   private mergeLocalNodeState(nodes: Node[]): Node[] {
@@ -1621,7 +1534,7 @@ export class CollaborationManager {
       const nextDataRecord = nextData as Record<string, unknown>
       if (localNode.data) {
         for (const [key, value] of getLocalNodeDataEntries(node.data, localNode.data)) {
-          nextDataRecord[key] = value
+          if (key === 'selected' || !(key in nextDataRecord)) nextDataRecord[key] = value
         }
       }
 
@@ -1924,7 +1837,9 @@ export class CollaborationManager {
         } else if (update.type === 'workflow_restore_intent') {
           this.eventEmitter.emit('restoreIntent', update.data as RestoreIntentData)
         } else if (update.type === 'workflow_restore_complete') {
-          this.eventEmitter.emit('restoreComplete', update.data as RestoreCompleteData)
+          const data = update.data as RestoreCompleteData
+          if (data.success) this.clearUndoStack()
+          this.eventEmitter.emit('restoreComplete', data)
         } else if (update.type === 'workflow_history_action') {
           const data = update.data as { action?: 'undo' | 'redo' | 'jump' } | undefined
           if (data?.action)
@@ -2040,6 +1955,7 @@ export class CollaborationManager {
     })
 
     socket.on('disconnect', (reason) => {
+      this.endUndoGroup()
       this.joinPending = false
       this.rejoinInProgress = false
       this.joinAttempt += 1
@@ -2136,7 +2052,7 @@ export class CollaborationManager {
     // CRDT may still be empty when the canvas was initially loaded from HTTP draft data
     // before collaboration finished connecting, and no local mutation has been written yet.
     // Seed once from the current ReactFlow graph so leader resync can broadcast a full snapshot.
-    if (this.getNodes().length > 0 || this.getEdges().length > 0) return
+    if (this.doc.opCount() > 0) return
 
     const state = this.reactFlowStore.getState()
     const nodes = state.getNodes()
@@ -2146,7 +2062,7 @@ export class CollaborationManager {
 
     this.syncNodes([], nodes)
     this.syncEdges([], edges)
-    this.doc.commit()
+    this.doc.commit({ origin: 'sys:seed' })
   }
 
   private broadcastCurrentGraph(): void {

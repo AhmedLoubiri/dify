@@ -86,7 +86,11 @@ const CandidateNodeMain = ({ candidateNode }: Props) => {
       createInlineAgentBinding(candidateNode.id, {
         onError: () => {
           const { nodes, setNodes } = collaborativeWorkflow.getState()
-          setNodes(nodes.filter((node) => node.id !== candidateNode.id))
+          setNodes(
+            nodes.filter((node) => node.id !== candidateNode.id),
+            true,
+            { origin: 'sys:hydrate' },
+          )
         },
         onSuccess: (binding) => {
           const { nodes, setNodes } = collaborativeWorkflow.getState()
@@ -100,6 +104,8 @@ const CandidateNodeMain = ({ candidateNode }: Props) => {
                 delete node.data._isTempNode
               }
             }),
+            true,
+            { origin: 'sys:hydrate' },
           )
           handleSyncWorkflowDraft(true, true)
         },

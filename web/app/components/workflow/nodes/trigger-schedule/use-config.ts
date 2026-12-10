@@ -33,7 +33,7 @@ const useConfig = (id: string, payload: ScheduleTriggerNodeType) => {
   // Save the shown timezone so the schedule runs at the time the user sees.
   useEffect(() => {
     if (readOnly || payload.timezone || !timezone) return
-    setInputs({ ...inputs, timezone })
+    setInputs({ ...inputs, timezone }, { origin: 'sys:hydrate' })
   }, [readOnly, payload.timezone, timezone, inputs, setInputs])
 
   const handleModeChange = useCallback(

@@ -31,6 +31,7 @@ export type WorkspaceConnectionSelectorProps = {
   onClientTypeChange?: (type: 'default' | 'custom' | undefined) => void
   providerName?: string
   onAuthorizationItemClick: (id: string) => void
+  onCredentialCreated?: (id: string) => void
   onDefaultCredentialChange?: (id?: string) => void
 }
 
@@ -49,6 +50,7 @@ const WorkspaceConnectionSelector = ({
   onClientTypeChange,
   providerName,
   onAuthorizationItemClick,
+  onCredentialCreated = onAuthorizationItemClick,
   onDefaultCredentialChange,
 }: WorkspaceConnectionSelectorProps) => {
   const { t } = useTranslation(['common', 'plugin', 'datasetSettings'])
@@ -91,7 +93,7 @@ const WorkspaceConnectionSelector = ({
           void Promise.resolve(invalidPluginCredentialInfo({ throwOnError: true }))
             .then(() => {
               if (result?.success && result.connectionId && canUseCredential)
-                onAuthorizationItemClick(result.connectionId)
+                onCredentialCreated(result.connectionId)
             })
             .catch(() => {})
         })
@@ -206,7 +208,7 @@ const WorkspaceConnectionSelector = ({
             onAuthorizationItemClick(credential.id)
           },
           onCreated: (id) => {
-            if (canUseCredential) onAuthorizationItemClick(id)
+            if (canUseCredential) onCredentialCreated(id)
           },
           addOAuth: startOAuth,
           openOAuthClientSettings: openOAuthSettings,

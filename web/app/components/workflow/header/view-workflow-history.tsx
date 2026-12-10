@@ -5,7 +5,6 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from '@langgeni
 import { Separator } from '@langgenius/dify-ui/separator'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { collaborationManager } from '../collaboration/core/collaboration-manager'
 import { useCollaborativeWorkflow } from '../hooks/use-collaborative-workflow'
 import { useNodesReadOnly } from '../hooks/use-workflow'
 import { useWorkflowHistory } from '../hooks/use-workflow-history'
@@ -31,7 +30,7 @@ const ViewWorkflowHistory = () => {
   const { nodesReadOnly } = useNodesReadOnly()
   const setMessageLogItem = useStore((state) => state.setMessageLogItem)
   const collaborativeWorkflow = useCollaborativeWorkflow()
-  const { store, getHistoryLabel } = useWorkflowHistory()
+  const { store, getHistoryLabel, isCollaborativeHistoryActive } = useWorkflowHistory()
 
   const { pastStates, futureStates, undo, redo, clear } = store.temporal.getState()
   const [currentHistoryStateIndex, setCurrentHistoryStateIndex] = useState<number>(0)
@@ -43,6 +42,8 @@ const ViewWorkflowHistory = () => {
 
   const handleSetState = useCallback(
     ({ index }: ChangeHistoryEntry) => {
+      if (isCollaborativeHistoryActive()) return
+
       const diff = currentHistoryStateIndex + index
       if (diff === 0) return
 
@@ -52,13 +53,16 @@ const ViewWorkflowHistory = () => {
       const { edges, nodes } = store.getState()
       if (edges.length === 0 && nodes.length === 0) return
 
-      const shouldBroadcast = collaborationManager.isConnected()
-      const { setEdges, setNodes } = collaborativeWorkflow.getState()
-      setEdges(edges, shouldBroadcast)
-      setNodes(nodes, shouldBroadcast, 'history:jump')
-      if (collaborationManager.isConnected()) collaborationManager.emitHistoryAction('jump')
+      collaborativeWorkflow.setGraph(nodes, edges, false)
     },
-    [collaborativeWorkflow, currentHistoryStateIndex, redo, store, undo],
+    [
+      collaborativeWorkflow,
+      currentHistoryStateIndex,
+      isCollaborativeHistoryActive,
+      redo,
+      store,
+      undo,
+    ],
   )
 
   const calculateStepLabel = useCallback(

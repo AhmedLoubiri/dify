@@ -1,3 +1,4 @@
+import type { GraphMutationOptions } from '../../collaboration/core/collaboration-manager'
 import type { Memory, ValueSelector, Var } from '../../types'
 import type { QuestionClassifierNodeType } from './types'
 import type { Topic } from '@/app/components/workflow/nodes/_base/components/branch-list/types'
@@ -34,8 +35,8 @@ const useConfig = (id: string, payload: QuestionClassifierNodeType) => {
   const { inputs, setInputs: doSetInputs } = useNodeCrud<QuestionClassifierNodeType>(id, payload)
   const inputRef = useRef(inputs)
   const setInputs = useCallback(
-    (newInputs: QuestionClassifierNodeType) => {
-      doSetInputs(newInputs)
+    (newInputs: QuestionClassifierNodeType, options?: GraphMutationOptions) => {
+      doSetInputs(newInputs, options)
       inputRef.current = newInputs
     },
     [doSetInputs],
@@ -54,11 +55,11 @@ const useConfig = (id: string, payload: QuestionClassifierNodeType) => {
   const isChatModel = modelMode === 'chat'
 
   const handleVisionChange = useCallback(
-    (newPayload: QuestionClassifierNodeType['vision']) => {
+    (newPayload: QuestionClassifierNodeType['vision'], options?: GraphMutationOptions) => {
       const newInputs = produce(inputRef.current, (draft) => {
         draft.vision = newPayload
       })
-      setInputs(newInputs)
+      setInputs(newInputs, options)
     },
     [setInputs],
   )
@@ -73,30 +74,40 @@ const useConfig = (id: string, payload: QuestionClassifierNodeType) => {
     onChange: handleVisionChange,
   })
 
-  const handleModelChanged = useCallback(
-    (model: { provider: string; modelId: string; mode?: string }) => {
+  const updateModel = useCallback(
+    (
+      model: { provider: string; modelId: string; mode?: string },
+      options?: GraphMutationOptions,
+    ) => {
       const newInputs = produce(inputRef.current, (draft) => {
         draft.model.provider = model.provider
         draft.model.name = model.modelId
         draft.model.mode = model.mode!
       })
       isHandlingModelChangeRef.current = true
-      setInputs(newInputs)
+      setInputs(newInputs, options)
     },
     [setInputs],
+  )
+  const handleModelChanged = useCallback(
+    (model: Parameters<typeof updateModel>[0]) => updateModel(model),
+    [updateModel],
   )
 
   useEffect(() => {
     if (currentProvider?.provider && currentModel?.model && !model.provider) {
       startTransition(() => {
-        handleModelChanged({
-          provider: currentProvider?.provider,
-          modelId: currentModel?.model,
-          mode: currentModel?.model_properties?.mode as string | undefined,
-        })
+        updateModel(
+          {
+            provider: currentProvider?.provider,
+            modelId: currentModel?.model,
+            mode: currentModel?.model_properties?.mode as string | undefined,
+          },
+          { origin: 'sys:hydrate' },
+        )
       })
     }
-  }, [model.provider, currentProvider, currentModel, handleModelChanged])
+  }, [model.provider, currentProvider, currentModel, updateModel])
 
   const handleCompletionParamsChange = useCallback(
     (newParams: Record<string, unknown>) => {
@@ -165,7 +176,7 @@ const useConfig = (id: string, payload: QuestionClassifierNodeType) => {
     if (!shouldUpdate) return
 
     startTransition(() => {
-      setInputs(nextInputs)
+      setInputs(nextInputs, { origin: 'sys:hydrate' })
     })
   }, [defaultConfig, isChatflow, isSnippetFlow, setInputs, startNodeId])
 

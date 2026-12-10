@@ -1,3 +1,4 @@
+import type { GraphMutationOptions } from '../../../collaboration/core/collaboration-manager'
 import type { HumanInputNodeType } from '../../human-input/types'
 import type { HumanInputV2NodeType } from '../types'
 import type {
@@ -81,7 +82,7 @@ export type HumanInputMigrationExecutorDependencies = {
   getGraph: () => HumanInputMigrationGraph
   canApply?: () => boolean
   migrationApi: HumanInputMigrationApi
-  replaceGraph: (graph: HumanInputMigrationGraph, source: string) => void
+  replaceGraph: (graph: HumanInputMigrationGraph, options: GraphMutationOptions) => boolean | void
   syncDraft: () => Promise<void>
   saveHistory: (migratedNodeIds: string[]) => void
 }
@@ -178,7 +179,11 @@ export const executeHumanInputV2Migration = async ({
       .filter((node) => originalData.has(node.id))
       .map((node) => [node.id, cloneDeep(node.data)]),
   )
-  replaceGraph(migratedGraph, 'human-input-v2:migrate')
+  const applied = replaceGraph(migratedGraph, {
+    source: 'human-input-v2:migrate',
+    origin: 'sys:migrate',
+  })
+  if (applied === false) return { status: 'graph-changed' }
 
   try {
     await syncDraft()
@@ -194,7 +199,7 @@ export const executeHumanInputV2Migration = async ({
             : node
         }),
       },
-      'human-input-v2:migrate-rollback',
+      { source: 'human-input-v2:migrate-rollback', origin: 'sys:migrate' },
     )
     return { status: 'sync-error', error }
   }

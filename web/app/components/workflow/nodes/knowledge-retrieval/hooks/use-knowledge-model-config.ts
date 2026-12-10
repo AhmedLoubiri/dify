@@ -1,6 +1,7 @@
 import type { DatasetDetailWithPartialMembersResponse } from '@dify/contracts/api/console/datasets/types.gen'
 import type { RefObject } from 'react'
 import type { KnowledgeRetrievalNodeType, MultipleRetrievalConfig } from '../types'
+import type { GraphMutationOptions } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import type { ModelConfig } from '@/app/components/workflow/types'
 import { isEqual } from 'es-toolkit/predicate'
 import { produce } from 'immer'
@@ -28,7 +29,7 @@ type TextModel = {
 type Params = {
   inputs: KnowledgeRetrievalNodeType
   inputRef: RefObject<KnowledgeRetrievalNodeType>
-  setInputs: (inputs: KnowledgeRetrievalNodeType) => void
+  setInputs: (inputs: KnowledgeRetrievalNodeType, options?: GraphMutationOptions) => void
   selectedDatasets: DatasetDetailWithPartialMembersResponse[]
   currentProvider?: TextProvider
   currentModel?: TextModel
@@ -139,7 +140,7 @@ const useKnowledgeModelConfig = ({
             : Boolean(fallbackRerankModel.model && hasRerankDefaultModel),
       }
     })
-    setInputs(nextInputs)
+    setInputs(nextInputs, { origin: 'sys:hydrate' })
   }, [
     currentModel,
     currentProvider?.provider,

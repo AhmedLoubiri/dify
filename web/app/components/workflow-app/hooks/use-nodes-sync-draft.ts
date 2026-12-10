@@ -313,7 +313,11 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
         await hydratePendingExternalAgentBindings(
           baseParams.appId,
           baseParams.params.graph.nodes,
-          () => (isMountedRef.current ? collaborativeWorkflow.getState() : undefined),
+          () => {
+            if (!isMountedRef.current) return
+            const { nodes, setNodes } = collaborativeWorkflow.getState()
+            return { nodes, setNodes: (nodes) => setNodes(nodes, true, { origin: 'sys:hydrate' }) }
+          },
         )
         callback?.onSuccess?.()
         return { hash: res.hash, updatedAt: res.updated_at }

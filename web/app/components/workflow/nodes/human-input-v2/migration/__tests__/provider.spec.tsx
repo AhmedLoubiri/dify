@@ -17,6 +17,8 @@ import { seedModelProviderQueries } from '@/test/console/model-provider'
 import { createConsoleQueryWrapper } from '@/test/console/query-data'
 import { createEdge, createNode } from '../../../../__tests__/fixtures'
 import { renderWorkflowCanvasHook } from '../../../../__tests__/workflow-test-env'
+import { createCollaborationTestEnvironment } from '../../../../collaboration/core/__tests__/test-collaboration-session'
+import { collaborationManager } from '../../../../collaboration/core/collaboration-manager'
 import { useNodeDataUpdate } from '../../../../hooks/use-node-data-update'
 import { HumanInputMigrationContext } from '../context'
 import HumanInputMigrationProvider from '../provider'
@@ -98,10 +100,12 @@ const migrationResponse = (nodes: Node[]) => ({
 function setup({
   nodes = [createLegacyNode()],
   canEdit = true,
+  collaborationEnabled = false,
   sync = async () => ({ hash: 'saved-draft', updatedAt: 123 }),
 }: {
   nodes?: Node[]
   canEdit?: boolean
+  collaborationEnabled?: boolean
   sync?: HooksStoreShape['doSyncWorkflowDraft']
 } = {}) {
   const edges = nodes.length > 1 ? [createEdge({ source: nodes[0]!.id, target: nodes[1]!.id })] : []
@@ -120,6 +124,7 @@ function setup({
     edges,
     queryClient,
     wrapper: Wrapper,
+    resource: { kind: 'app', appId: 'app-1', mode: 'workflow', collaborationEnabled },
     historyStore: { nodes, edges },
     hooksStoreProps: { doSyncWorkflowDraft: sync },
   })
@@ -199,6 +204,39 @@ it('shows the current legacy count in the shared confirmation dialog', async () 
       name: 'workflow.nodes.humanInputMigration.dialog.title:{"count":2}',
     }),
   ).toBeInTheDocument()
+})
+
+it('clears the real collaborative undo stack once the v2 draft is saved', async () => {
+  const collaboration = createCollaborationTestEnvironment()
+  collaboration.setup()
+  onTestFinished(collaboration.cleanup)
+
+  const user = newUser()
+  const view = setup({ collaborationEnabled: true })
+  await act(async () => {
+    await collaboration.createSession({
+      manager: collaborationManager,
+      appId: 'app-1',
+      reactFlowStore: {
+        getState: () => ({
+          ...view.result.current.canvas.getState(),
+          getEdges: () => view.graph().edges,
+        }),
+      },
+    })
+    view.result.current.handleNodeDataUpdate({
+      id: 'legacy-human-input',
+      data: { desc: 'A prior v1 edit' },
+    })
+  })
+  expect(collaborationManager.canUndo()).toBe(true)
+  await confirmMigration(user)
+  expect(await screen.findByText('insertion-enabled')).toBeInTheDocument()
+  expect(collaborationManager.getNodes()[0]?.data).toHaveProperty('version', '2')
+  expect(collaborationManager.undo()).toBe(false)
+  expect(view.graph().nodes[0]?.data).toHaveProperty('version', '2')
+  await act(async () => vi.advanceTimersByTime(500))
+  expect(view.store.temporal.getState().pastStates).toEqual([])
 })
 
 it('reports the server preflight blocker without changing the graph', async () => {

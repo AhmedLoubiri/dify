@@ -1,9 +1,14 @@
 import type { WorkflowHistoryEventMeta } from '../store/workflow/history-slice'
 import { useRefWithInit } from '@langgenius/dify-ui/use-ref-with-init'
 import { debounce } from 'es-toolkit/compat'
-import { useCallback, useState } from 'react'
+import { useAtomValue } from 'jotai'
+import { useCallback, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStoreApi } from 'reactflow'
+import { useStore } from 'zustand'
+import { collaborationManager } from '../collaboration/core/collaboration-manager'
+import { editorResourceAtom } from '../editor-resource/state'
+import { useWorkflowStore } from '../store/workflow'
 import { useWorkflowHistoryStore } from '../workflow-history-store'
 
 /**
@@ -34,10 +39,54 @@ export const WorkflowHistoryEvent = {
 
 export type WorkflowHistoryEventT = keyof typeof WorkflowHistoryEvent
 
+function useCollaborativeHistoryAppId() {
+  const resource = useAtomValue(editorResourceAtom)
+  return resource.kind === 'app' && resource.collaborationEnabled ? resource.appId : undefined
+}
+
+export function useWorkflowHistoryStatus() {
+  const appId = useCollaborativeHistoryAppId()
+  const { temporal } = useWorkflowStore()
+  const history = useSyncExternalStore(
+    collaborationManager.onUndoRedoStateChange,
+    collaborationManager.getUndoRedoState,
+    collaborationManager.getUndoRedoState,
+  )
+  const isCollaborative = appId === history.appId
+  const canUndoLocally = useStore(
+    temporal,
+    (state) => !isCollaborative && state.pastStates.length > 0,
+  )
+  const canRedoLocally = useStore(
+    temporal,
+    (state) => !isCollaborative && state.futureStates.length > 0,
+  )
+  return {
+    isCollaborative,
+    canUndo: isCollaborative ? history.canUndo : canUndoLocally,
+    canRedo: isCollaborative ? history.canRedo : canRedoLocally,
+  }
+}
+
 export const useWorkflowHistory = () => {
   const store = useStoreApi()
   const { store: workflowHistoryStore } = useWorkflowHistoryStore()
   const { t } = useTranslation(['workflow'])
+  const appId = useCollaborativeHistoryAppId()
+  const isCollaborativeHistoryActive = useCallback(
+    () => Boolean(appId && collaborationManager.hasActiveDraftSession(appId)),
+    [appId],
+  )
+
+  const startUndoGroup = useCallback(() => {
+    if (isCollaborativeHistoryActive()) return collaborationManager.startUndoGroup()
+  }, [isCollaborativeHistoryActive])
+
+  const clearCollaborativeUndoStack = useCallback(() => {
+    if (!isCollaborativeHistoryActive()) return false
+    collaborationManager.clearUndoStack()
+    return true
+  }, [isCollaborativeHistoryActive])
 
   const [undoCallbacks, setUndoCallbacks] = useState<(() => void)[]>([])
   const [redoCallbacks, setRedoCallbacks] = useState<(() => void)[]>([])
@@ -53,36 +102,54 @@ export const useWorkflowHistory = () => {
   }, [])
 
   const undo = useCallback(() => {
-    workflowHistoryStore.temporal.getState().undo()
+    if (isCollaborativeHistoryActive()) return collaborationManager.undo()
+    const temporal = workflowHistoryStore.temporal.getState()
+    if (!temporal.pastStates.length) return false
+    temporal.undo()
     undoCallbacks.forEach((callback) => callback())
-  }, [undoCallbacks, workflowHistoryStore.temporal])
+    return true
+  }, [isCollaborativeHistoryActive, undoCallbacks, workflowHistoryStore.temporal])
 
   const redo = useCallback(() => {
-    workflowHistoryStore.temporal.getState().redo()
+    if (isCollaborativeHistoryActive()) return collaborationManager.redo()
+    const temporal = workflowHistoryStore.temporal.getState()
+    if (!temporal.futureStates.length) return false
+    temporal.redo()
     redoCallbacks.forEach((callback) => callback())
-  }, [redoCallbacks, workflowHistoryStore.temporal])
+    return true
+  }, [isCollaborativeHistoryActive, redoCallbacks, workflowHistoryStore.temporal])
 
   // Some events may be triggered multiple times in a short period of time.
   // We debounce the history state update to avoid creating multiple history states
   // with minimal changes.
   const saveStateToHistoryRef = useRefWithInit(() =>
-    debounce((event: WorkflowHistoryEventT, meta?: WorkflowHistoryEventMeta) => {
-      workflowHistoryStore.setState({
-        workflowHistoryEvent: event,
-        workflowHistoryEventMeta: meta,
-        nodes: store.getState().getNodes(),
-        edges: store.getState().edges,
-      })
-    }, 500),
+    debounce(
+      (
+        appId: string | undefined,
+        event: WorkflowHistoryEventT,
+        meta?: WorkflowHistoryEventMeta,
+      ) => {
+        if (appId && collaborationManager.hasActiveDraftSession(appId)) return
+        workflowHistoryStore.setState({
+          workflowHistoryEvent: event,
+          workflowHistoryEventMeta: meta,
+          nodes: store.getState().getNodes(),
+          edges: store.getState().edges,
+        })
+      },
+      500,
+    ),
   )
 
   const saveStateToHistory = useCallback(
     (event: WorkflowHistoryEventT, meta?: WorkflowHistoryEventMeta) => {
+      if (isCollaborativeHistoryActive()) return
+
       switch (event) {
         case WorkflowHistoryEvent.NoteChange:
           // Hint: Note change does not trigger when note text changes,
           // because the note editors have their own history states.
-          saveStateToHistoryRef.current(event, meta)
+          saveStateToHistoryRef.current(appId, event, meta)
           break
         case WorkflowHistoryEvent.NodeTitleChange:
         case WorkflowHistoryEvent.NodeDescriptionChange:
@@ -99,7 +166,7 @@ export const useWorkflowHistory = () => {
         case WorkflowHistoryEvent.LayoutOrganize:
         case WorkflowHistoryEvent.NoteDelete:
         case WorkflowHistoryEvent.HumanInputMigration:
-          saveStateToHistoryRef.current(event, meta)
+          saveStateToHistoryRef.current(appId, event, meta)
           break
         default:
           // We do not create a history state for every event.
@@ -108,7 +175,7 @@ export const useWorkflowHistory = () => {
           break
       }
     },
-    [saveStateToHistoryRef],
+    [appId, isCollaborativeHistoryActive, saveStateToHistoryRef],
   )
 
   const getHistoryLabel = useCallback(
@@ -155,6 +222,9 @@ export const useWorkflowHistory = () => {
     store: workflowHistoryStore,
     saveStateToHistory,
     getHistoryLabel,
+    isCollaborativeHistoryActive,
+    startUndoGroup,
+    clearCollaborativeUndoStack,
     undo,
     redo,
     onUndo,

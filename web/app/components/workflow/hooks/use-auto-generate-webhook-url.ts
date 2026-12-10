@@ -43,7 +43,7 @@ export const useAutoGenerateWebhookUrl = () => {
           hasUpdated = true
         })
 
-        if (hasUpdated) setNodes(updatedNodes)
+        if (hasUpdated) setNodes(updatedNodes, true, { origin: 'sys:hydrate' })
       } catch (error: unknown) {
         console.error('Failed to auto-generate webhook URL:', error)
       }

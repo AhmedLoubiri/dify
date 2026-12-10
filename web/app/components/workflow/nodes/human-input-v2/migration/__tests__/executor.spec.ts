@@ -155,7 +155,10 @@ describe('Human Input migration executor', () => {
     const result = await executeHumanInputV2Migration(harness.dependencies)
 
     expect(result).toEqual({ status: 'success', migratedNodeIds: ['a', 'b'] })
-    expect(harness.replaceGraph).toHaveBeenCalledTimes(1)
+    expect(harness.replaceGraph).toHaveBeenCalledExactlyOnceWith(expect.any(Object), {
+      source: 'human-input-v2:migrate',
+      origin: 'sys:migrate',
+    })
     expect(harness.migrationApi.migrate).toHaveBeenCalledTimes(1)
     expect(harness.migrationApi.migrate).toHaveBeenCalledWith({
       nodes: [expect.objectContaining({ node_id: 'a' }), expect.objectContaining({ node_id: 'b' })],
@@ -228,6 +231,10 @@ describe('Human Input migration executor', () => {
 
     expect(result).toEqual({ status: 'sync-error', error: syncError })
     expect(harness.replaceGraph).toHaveBeenCalledTimes(2)
+    expect(harness.replaceGraph).toHaveBeenLastCalledWith(originalGraph, {
+      source: 'human-input-v2:migrate-rollback',
+      origin: 'sys:migrate',
+    })
     expect(harness.observedGraphs[0]?.nodes.map((node) => node.data)).toEqual([
       expect.objectContaining({ version: '2' }),
       expect.objectContaining({ version: '2' }),

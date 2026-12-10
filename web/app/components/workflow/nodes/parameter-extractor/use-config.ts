@@ -1,3 +1,4 @@
+import type { GraphMutationOptions } from '../../collaboration/core/collaboration-manager'
 import type { Memory, MoreInfo, ValueSelector, Var } from '../../types'
 import type { Param, ParameterExtractorNodeType, ReasoningModeType } from './types'
 import { produce } from 'immer'
@@ -39,16 +40,16 @@ const useConfig = (id: string, payload: ParameterExtractorNodeType) => {
   }, [inputs])
 
   const setInputs = useCallback(
-    (newInputs: ParameterExtractorNodeType) => {
+    (newInputs: ParameterExtractorNodeType, options?: GraphMutationOptions) => {
       if (newInputs.memory && !newInputs.memory.role_prefix) {
         const newPayload = produce(newInputs, (draft) => {
           draft.memory!.role_prefix = defaultRolePrefix
         })
-        doSetInputs(newPayload)
+        doSetInputs(newPayload, options)
         inputRef.current = newPayload
         return
       }
-      doSetInputs(newInputs)
+      doSetInputs(newInputs, options)
       inputRef.current = newInputs
     },
     [doSetInputs, defaultRolePrefix],
@@ -130,11 +131,11 @@ const useConfig = (id: string, payload: ParameterExtractorNodeType) => {
     handleModelChanged: handleVisionConfigAfterModelChanged,
   } = useConfigVision(model, {
     payload: inputs.vision,
-    onChange: (newPayload) => {
+    onChange: (newPayload, options) => {
       const newInputs = produce(inputRef.current, (draft) => {
         draft.vision = newPayload
       })
-      setInputs(newInputs)
+      setInputs(newInputs, options)
     },
   })
 
@@ -160,8 +161,11 @@ const useConfig = (id: string, payload: ParameterExtractorNodeType) => {
     ModelTypeEnum.textGeneration,
   )
 
-  const handleModelChanged = useCallback(
-    (model: { provider: string; modelId: string; mode?: string }) => {
+  const updateModel = useCallback(
+    (
+      model: { provider: string; modelId: string; mode?: string },
+      options?: GraphMutationOptions,
+    ) => {
       const newInputs = produce(inputRef.current, (draft) => {
         draft.model.provider = model.provider
         draft.model.name = model.modelId
@@ -170,7 +174,7 @@ const useConfig = (id: string, payload: ParameterExtractorNodeType) => {
         if (isModeChange && defaultConfig && Object.keys(defaultConfig).length > 0)
           appendDefaultPromptConfig(draft, defaultConfig, model.mode === 'chat')
       })
-      setInputs(newInputs)
+      setInputs(newInputs, options)
       pendingVisionSyncModelRef.current = {
         provider: model.provider,
         name: model.modelId,
@@ -179,16 +183,23 @@ const useConfig = (id: string, payload: ParameterExtractorNodeType) => {
     },
     [setInputs, defaultConfig, appendDefaultPromptConfig],
   )
+  const handleModelChanged = useCallback(
+    (model: Parameters<typeof updateModel>[0]) => updateModel(model),
+    [updateModel],
+  )
 
   useEffect(() => {
     if (currentProvider?.provider && currentModel?.model && !model.provider) {
-      handleModelChanged({
-        provider: currentProvider?.provider,
-        modelId: currentModel?.model,
-        mode: currentModel?.model_properties?.mode as string,
-      })
+      updateModel(
+        {
+          provider: currentProvider?.provider,
+          modelId: currentModel?.model,
+          mode: currentModel?.model_properties?.mode as string,
+        },
+        { origin: 'sys:hydrate' },
+      )
     }
-  }, [model?.provider, currentProvider, currentModel, handleModelChanged])
+  }, [model?.provider, currentProvider, currentModel, updateModel])
 
   const syncVisionConfigAfterModelChanged = useEffectEvent(() => {
     handleVisionConfigAfterModelChanged()

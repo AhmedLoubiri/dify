@@ -184,7 +184,7 @@ const useConfig = (id: string, payload: AgentNodeType) => {
 
   const syncLegacyData = useEffectEvent(() => {
     const newData = formattingLegacyData()
-    setInputs(newData)
+    setInputs(newData, { origin: 'sys:migrate' })
   })
 
   // formatting legacy data

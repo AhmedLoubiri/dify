@@ -102,6 +102,7 @@ const useConfig = (id: string, payload: KnowledgeRetrievalNodeType) => {
       produce(currentInputs, (draft) => {
         draft.query_variable_selector = nextQueryVariableSelector
       }),
+      { origin: 'sys:hydrate' },
     )
   }, [inputRef, isChatflow, setInputs, startNodeId])
 

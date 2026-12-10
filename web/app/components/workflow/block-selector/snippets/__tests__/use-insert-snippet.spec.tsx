@@ -168,12 +168,8 @@ describe('useInsertSnippet', () => {
     })
 
     it('should write the inserted snippet through the collaborative graph', async () => {
-      const collabSetNodes = vi.spyOn(collaborationManager, 'setNodes')
-      const collabSetEdges = vi.spyOn(collaborationManager, 'setEdges')
-      onTestFinished(() => {
-        collabSetNodes.mockRestore()
-        collabSetEdges.mockRestore()
-      })
+      const collabSetGraph = vi.spyOn(collaborationManager, 'setGraph')
+      onTestFinished(() => collabSetGraph.mockRestore())
       seedPublishedWorkflow(queryClient, {
         graph: {
           nodes: [
@@ -191,14 +187,10 @@ describe('useInsertSnippet', () => {
 
       const { nodes, edges } = getCanvas(result.current.reactFlowStore)
       expect(nodes).toHaveLength(3)
-      expect(collabSetNodes).toHaveBeenCalledWith(
-        [expect.objectContaining({ id: 'existing-node' })],
+      expect(collabSetGraph).toHaveBeenCalledExactlyOnceWith(
         nodes.map((node) => expect.objectContaining({ id: node.id })),
-        expect.any(String),
-      )
-      expect(collabSetEdges).toHaveBeenCalledWith(
-        [],
         [expect.objectContaining({ source: nodes[1]!.id, target: nodes[2]!.id })],
+        undefined,
       )
       expect(edges).toHaveLength(1)
     })

@@ -39,7 +39,7 @@ export const useNodeLoopInteractions = () => {
           })
         })
 
-        setNodes(newNodes)
+        setNodes(newNodes, true, { origin: 'sys:layout' })
       }
     },
     [collaborativeWorkflow],

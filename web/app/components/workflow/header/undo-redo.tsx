@@ -1,28 +1,16 @@
 import { IconButton } from '@langgenius/dify-ui/icon-button'
 import { Separator } from '@langgenius/dify-ui/separator'
-import { memo, useEffect, useState } from 'react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useWorkflowHistoryStore } from '@/app/components/workflow/workflow-history-store'
 import { useNodesReadOnly } from '../hooks/use-workflow'
+import { useWorkflowHistoryStatus } from '../hooks/use-workflow-history'
 import TipPopup from '../operator/tip-popup'
 import ViewWorkflowHistory from './view-workflow-history'
 
 type UndoRedoProps = { handleUndo: () => void; handleRedo: () => void }
 function UndoRedo({ handleUndo, handleRedo }: UndoRedoProps) {
   const { t } = useTranslation(['workflow'])
-  const { store } = useWorkflowHistoryStore()
-  const [buttonsDisabled, setButtonsDisabled] = useState({ undo: true, redo: true })
-
-  useEffect(() => {
-    const unsubscribe = store.temporal.subscribe((state) => {
-      setButtonsDisabled({
-        undo: state.pastStates.length === 0,
-        redo: state.futureStates.length === 0,
-      })
-    })
-    return () => unsubscribe()
-  }, [store])
-
+  const { isCollaborative, canUndo, canRedo } = useWorkflowHistoryStatus()
   const { nodesReadOnly } = useNodesReadOnly()
 
   return (
@@ -33,7 +21,7 @@ function UndoRedo({ handleUndo, handleRedo }: UndoRedoProps) {
           className="rounded-md"
           aria-label={t(($) => $['common.undo'], { ns: 'workflow' })}
           data-tooltip-id="workflow.undo"
-          disabled={nodesReadOnly || buttonsDisabled.undo}
+          disabled={nodesReadOnly || !canUndo}
           focusableWhenDisabled
           onClick={handleUndo}
         >
@@ -46,15 +34,19 @@ function UndoRedo({ handleUndo, handleRedo }: UndoRedoProps) {
           className="rounded-md"
           aria-label={t(($) => $['common.redo'], { ns: 'workflow' })}
           data-tooltip-id="workflow.redo"
-          disabled={nodesReadOnly || buttonsDisabled.redo}
+          disabled={nodesReadOnly || !canRedo}
           focusableWhenDisabled
           onClick={handleRedo}
         >
           <span aria-hidden className="i-ri-arrow-go-forward-fill size-4" />
         </IconButton>
       </TipPopup>
-      <Separator orientation="vertical" className="mx-0.5 h-3.5" />
-      <ViewWorkflowHistory />
+      {isCollaborative ? null : (
+        <>
+          <Separator orientation="vertical" className="mx-0.5 h-3.5" />
+          <ViewWorkflowHistory />
+        </>
+      )}
     </div>
   )
 }

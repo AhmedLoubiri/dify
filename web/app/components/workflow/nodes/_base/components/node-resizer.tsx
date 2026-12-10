@@ -2,7 +2,7 @@ import type { OnResize } from 'reactflow'
 import type { CommonNodeType } from '../../../types'
 import { cn } from '@langgenius/dify-ui/cn'
 import { IconButton } from '@langgenius/dify-ui/icon-button'
-import { memo, useCallback, useId, useRef } from 'react'
+import { memo, useCallback, useEffect, useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NodeResizeControl, useReactFlow } from 'reactflow'
 import { getKeyboardResizeValue } from '@/app/components/base/resize-handle/keyboard'
@@ -46,7 +46,16 @@ const NodeResizer = ({
   const didDragRef = useRef(false)
   const { getNode, getNodes } = useReactFlow<CommonNodeType>()
   const { nodesReadOnly } = useNodesReadOnly()
-  const { handleNodeResize } = useNodesInteractions()
+  const { handleNodeResize, startUndoGroup } = useNodesInteractions()
+  const endResizeUndoGroupRef = useRef<(() => void) | undefined>(undefined)
+  const finishResize = useCallback(() => {
+    endResizeUndoGroupRef.current?.()
+    endResizeUndoGroupRef.current = undefined
+  }, [])
+  useEffect(() => {
+    if (nodesReadOnly) finishResize()
+    return finishResize
+  }, [finishResize, nodesReadOnly])
 
   const handleResize = useCallback<OnResize>(
     (_, params) => {
@@ -118,7 +127,9 @@ const NodeResizer = ({
         onResize={handleResize}
         onResizeStart={() => {
           didDragRef.current = false
+          endResizeUndoGroupRef.current ??= startUndoGroup()
         }}
+        onResizeEnd={finishResize}
         minWidth={minWidth}
         minHeight={minHeight}
         maxWidth={maxWidth}

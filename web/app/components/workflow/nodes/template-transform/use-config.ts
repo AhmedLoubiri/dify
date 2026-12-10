@@ -1,3 +1,4 @@
+import type { GraphMutationOptions } from '../../collaboration/core/collaboration-manager'
 import type { Var, Variable } from '../../types'
 import type { TemplateTransformNodeType } from './types'
 import { produce } from 'immer'
@@ -16,8 +17,8 @@ const useConfig = (id: string, payload: TemplateTransformNodeType) => {
   const { inputs, setInputs: doSetInputs } = useNodeCrud<TemplateTransformNodeType>(id, payload)
   const inputsRef = useRef(inputs)
   const setInputs = useCallback(
-    (newPayload: TemplateTransformNodeType) => {
-      doSetInputs(newPayload)
+    (newPayload: TemplateTransformNodeType, options?: GraphMutationOptions) => {
+      doSetInputs(newPayload, options)
       inputsRef.current = newPayload
     },
     [doSetInputs],
@@ -69,10 +70,13 @@ const useConfig = (id: string, payload: TemplateTransformNodeType) => {
 
     const isReady = defaultConfig && Object.keys(defaultConfig).length > 0
     if (isReady) {
-      setInputs({
-        ...inputs,
-        ...defaultConfig,
-      })
+      setInputs(
+        {
+          ...inputs,
+          ...defaultConfig,
+        },
+        { origin: 'sys:hydrate' },
+      )
     }
   })
 

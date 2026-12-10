@@ -2,17 +2,34 @@ import type { MouseEvent } from 'react'
 import type { OnSelectionChangeFunc } from 'reactflow'
 import type { Node } from '../types'
 import { produce } from 'immer'
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useStoreApi } from 'reactflow'
 import { useWorkflowStore } from '../store/workflow'
 import { useCollaborativeWorkflow } from './use-collaborative-workflow'
+import { useNodesSyncDraft } from './use-nodes-sync-draft'
 import { useNodesReadOnly } from './use-workflow'
+import { useWorkflowHistory } from './use-workflow-history'
 
 export const useSelectionInteractions = () => {
   const store = useStoreApi()
   const workflowStore = useWorkflowStore()
   const collaborativeWorkflow = useCollaborativeWorkflow()
   const { getNodesReadOnly } = useNodesReadOnly()
+  const { startUndoGroup } = useWorkflowHistory()
+  const { handleSyncWorkflowDraft } = useNodesSyncDraft()
+  const endDragUndoGroupRef = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => endDragUndoGroupRef.current?.(), [])
+
+  const handleSelectionDragStart = useCallback(() => {
+    if (!getNodesReadOnly()) endDragUndoGroupRef.current ??= startUndoGroup()
+  }, [getNodesReadOnly, startUndoGroup])
+
+  const handleSelectionDragStop = useCallback(() => {
+    if (!endDragUndoGroupRef.current) return
+    endDragUndoGroupRef.current()
+    endDragUndoGroupRef.current = undefined
+    void handleSyncWorkflowDraft()
+  }, [handleSyncWorkflowDraft])
 
   const handleSelectionStart = useCallback(() => {
     const { getNodes, edges, userSelectionRect } = store.getState()
@@ -125,6 +142,8 @@ export const useSelectionInteractions = () => {
     handleSelectionStart,
     handleSelectionChange,
     handleSelectionDrag,
+    handleSelectionDragStart,
+    handleSelectionDragStop,
     handleSelectionCancel,
     handleSelectionContextMenu,
   }

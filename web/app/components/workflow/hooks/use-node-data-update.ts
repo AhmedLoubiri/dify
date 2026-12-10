@@ -1,3 +1,4 @@
+import type { GraphMutationOptions } from '../collaboration/core/collaboration-manager'
 import type { SyncDraftCallback } from '@/app/components/workflow/hooks-store/store'
 import { produce } from 'immer'
 import { useCallback } from 'react'
@@ -16,14 +17,14 @@ export const useNodeDataUpdate = () => {
   const collaborativeWorkflow = useCollaborativeWorkflow()
 
   const handleNodeDataUpdate = useCallback(
-    ({ id, data }: NodeDataUpdatePayload) => {
+    ({ id, data }: NodeDataUpdatePayload, options?: GraphMutationOptions) => {
       const { nodes, setNodes } = collaborativeWorkflow.getState()
       const newNodes = produce(nodes, (draft) => {
         const currentNode = draft.find((node) => node.id === id)!
 
         if (currentNode) currentNode.data = { ...currentNode.data, ...data }
       })
-      setNodes(newNodes)
+      setNodes(newNodes, true, options)
     },
     [collaborativeWorkflow],
   )
@@ -31,7 +32,7 @@ export const useNodeDataUpdate = () => {
   const handleNodeDataUpdateWithSyncDraft = useCallback(
     (
       payload: NodeDataUpdatePayload,
-      options?: {
+      options?: GraphMutationOptions & {
         sync?: boolean
         notRefreshWhenSyncError?: boolean
         callback?: SyncDraftCallback
@@ -39,7 +40,7 @@ export const useNodeDataUpdate = () => {
     ) => {
       if (getNodesReadOnly()) return
 
-      handleNodeDataUpdate(payload)
+      handleNodeDataUpdate(payload, options)
       handleSyncWorkflowDraft(options?.sync, options?.notRefreshWhenSyncError, options?.callback)
     },
     [handleSyncWorkflowDraft, handleNodeDataUpdate, getNodesReadOnly],

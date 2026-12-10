@@ -1,4 +1,5 @@
 import type { KnowledgeRetrievalNodeType } from '../types'
+import type { GraphMutationOptions } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import type { ValueSelector } from '@/app/components/workflow/types'
 import { produce } from 'immer'
 import { useCallback, useEffect, useRef } from 'react'
@@ -6,7 +7,7 @@ import { RETRIEVE_TYPE } from '@/types/app'
 
 type Params = {
   inputs: KnowledgeRetrievalNodeType
-  doSetInputs: (inputs: KnowledgeRetrievalNodeType) => void
+  doSetInputs: (inputs: KnowledgeRetrievalNodeType, options?: GraphMutationOptions) => void
 }
 
 const normalizeInputs = (nextInputs: KnowledgeRetrievalNodeType) => {
@@ -24,9 +25,9 @@ const useKnowledgeInputManager = ({ inputs, doSetInputs }: Params) => {
   }, [inputs])
 
   const setInputs = useCallback(
-    (nextInputs: KnowledgeRetrievalNodeType) => {
+    (nextInputs: KnowledgeRetrievalNodeType, options?: GraphMutationOptions) => {
       const normalizedInputs = normalizeInputs(nextInputs)
-      doSetInputs(normalizedInputs)
+      doSetInputs(normalizedInputs, options)
       inputRef.current = normalizedInputs
     },
     [doSetInputs],

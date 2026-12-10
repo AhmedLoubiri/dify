@@ -827,7 +827,7 @@ it('writes the onboarding entry through the collaborative graph', async () => {
     [expect.objectContaining({ data: expect.objectContaining({ type: BlockEnum.Start }) })],
     expect.any(String),
   )
-  expect(collabSetEdges).toHaveBeenCalledWith([], [])
+  expect(collabSetEdges).toHaveBeenCalledWith([], [], undefined)
 })
 
 it('keeps onboarding open while the collaborative graph is not ready', async () => {

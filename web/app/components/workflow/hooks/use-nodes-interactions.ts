@@ -16,7 +16,7 @@ import type { RAGPipelineVariables } from '@/models/pipeline'
 import { useQuery } from '@tanstack/react-query'
 import { produce } from 'immer'
 import { useAtomValue } from 'jotai'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getConnectedEdges, getOutgoers, useReactFlow } from 'reactflow'
 import { isChatflowAtom } from '@/app/components/workflow/editor-resource/state'
@@ -70,7 +70,6 @@ import {
   getTopLeftNodePosition,
 } from '../utils/node'
 import { getNodesConnectedSourceOrTargetHandleIdsMap } from '../utils/workflow'
-import { useWorkflowHistoryStore } from '../workflow-history-store'
 import { useAutoGenerateWebhookUrl } from './use-auto-generate-webhook-url'
 import { useCollaborativeWorkflow } from './use-collaborative-workflow'
 import { useHelpline } from './use-helpline'
@@ -183,7 +182,6 @@ export const useNodesInteractions = () => {
   const collaborativeWorkflow = useCollaborativeWorkflow()
   const workflowStore = useWorkflowStore()
   const reactflow = useReactFlow()
-  const { store: workflowHistoryStore } = useWorkflowHistoryStore()
   const { handleSyncWorkflowDraft } = useNodesSyncDraft()
   const { getAfterNodesInSameBranch } = useWorkflow()
   const { getNodesReadOnly } = useNodesReadOnly()
@@ -192,10 +190,19 @@ export const useNodesInteractions = () => {
   const { handleNodeIterationChildDrag, handleNodeIterationChildrenCopy } =
     useNodeIterationInteractions()
   const { handleNodeLoopChildDrag, handleNodeLoopChildrenCopy } = useNodeLoopInteractions()
-  const dragNodeStartPosition = useRef({ x: 0, y: 0 })
+  const dragNodeStartPositionRef = useRef({ x: 0, y: 0 })
+  const endDragUndoGroupRef = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => endDragUndoGroupRef.current?.(), [])
   const { nodesMap: nodesMetaDataMap } = useNodesMetaData()
 
-  const { saveStateToHistory, undo, redo } = useWorkflowHistory()
+  const {
+    store: workflowHistoryStore,
+    saveStateToHistory,
+    isCollaborativeHistoryActive,
+    startUndoGroup,
+    undo,
+    redo,
+  } = useWorkflowHistory()
   const autoGenerateWebhookUrl = useAutoGenerateWebhookUrl()
   const { createInlineAgentBinding } = useCreateInlineAgentBinding()
 
@@ -224,6 +231,8 @@ export const useNodesInteractions = () => {
                 delete node.data._isTempNode
               }
             }),
+            true,
+            { origin: 'sys:hydrate' },
           )
           handleSyncWorkflowDraft(true, true)
         },
@@ -238,20 +247,19 @@ export const useNodesInteractions = () => {
 
       if (getNodesReadOnly()) return
 
-      if (node.type === CUSTOM_ITERATION_START_NODE || node.type === CUSTOM_NOTE_NODE) {
+      if (node.type === CUSTOM_ITERATION_START_NODE || node.type === CUSTOM_LOOP_START_NODE) {
         return
       }
 
-      if (node.type === CUSTOM_LOOP_START_NODE || node.type === CUSTOM_NOTE_NODE) {
-        return
-      }
+      endDragUndoGroupRef.current ??= startUndoGroup()
+      if (node.type === CUSTOM_NOTE_NODE) return
 
-      dragNodeStartPosition.current = {
+      dragNodeStartPositionRef.current = {
         x: node.position.x,
         y: node.position.y,
       }
     },
-    [workflowStore, getNodesReadOnly],
+    [workflowStore, getNodesReadOnly, startUndoGroup],
   )
 
   const handleNodeDrag = useCallback<NodeDragHandler>(
@@ -334,9 +342,11 @@ export const useNodesInteractions = () => {
     (_, node) => {
       const { setHelpLineHorizontal, setHelpLineVertical } = workflowStore.getState()
 
+      endDragUndoGroupRef.current?.()
+      endDragUndoGroupRef.current = undefined
       if (getNodesReadOnly()) return
 
-      const { x, y } = dragNodeStartPosition.current
+      const { x, y } = dragNodeStartPositionRef.current
       if (!(x === node.position.x && y === node.position.y)) {
         setHelpLineHorizontal()
         setHelpLineVertical()
@@ -505,7 +515,7 @@ export const useNodesInteractions = () => {
       if (source === target) return
       if (getNodesReadOnly()) return
 
-      const { nodes, edges, setNodes, setEdges } = collaborativeWorkflow.getState()
+      const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
       const targetNode = nodes.find((node) => node.id === target!)
       const sourceNode = nodes.find((node) => node.id === source!)
 
@@ -566,8 +576,7 @@ export const useNodesInteractions = () => {
         draft.push(newEdge)
       })
 
-      setNodes(newNodes)
-      setEdges(newEdges)
+      if (!setGraph(newNodes, newEdges)) return
 
       handleSyncWorkflowDraft()
       saveStateToHistory(WorkflowHistoryEvent.NodeConnect, {
@@ -683,7 +692,7 @@ export const useNodesInteractions = () => {
     (nodeId: string) => {
       if (getNodesReadOnly()) return
 
-      const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+      const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
       const currentNodeIndex = nodes.findIndex((node) => node.id === nodeId)
       const currentNode = nodes[currentNodeIndex]
 
@@ -694,77 +703,42 @@ export const useNodesInteractions = () => {
       }
 
       deleteNodeInspectorVars(nodeId)
-      if (currentNode.data.type === BlockEnum.Iteration) {
-        const iterationChildren = nodes.filter((node) => node.parentId === currentNode.id)
-
-        if (iterationChildren.length) {
-          if (currentNode.data._isBundled) {
-            iterationChildren.forEach((child) => {
-              handleNodeDelete(child.id)
-            })
-            return handleNodeDelete(nodeId)
-          } else {
-            if (iterationChildren.length === 1) {
-              handleNodeDelete(iterationChildren[0]!.id)
+      const isIteration = currentNode.data.type === BlockEnum.Iteration
+      if (isIteration || currentNode.data.type === BlockEnum.Loop) {
+        const children = nodes.filter((node) => node.parentId === nodeId)
+        if (children.length) {
+          const deleteContainer = () => {
+            const endUndoGroup = startUndoGroup()
+            try {
+              children.forEach((child) => handleNodeDelete(child.id))
               handleNodeDelete(nodeId)
-
-              return
+            } finally {
+              endUndoGroup?.()
             }
+          }
+          if (currentNode.data._isBundled || children.length === 1) {
+            deleteContainer()
+          } else {
             const { setShowConfirm, showConfirm } = workflowStore.getState()
-
             if (!showConfirm) {
               setShowConfirm({
-                title: t(($) => $['nodes.iteration.deleteTitle'], { ns: 'workflow' }),
-                desc: t(($) => $['nodes.iteration.deleteDesc'], { ns: 'workflow' }),
+                title: t(
+                  ($) => $[isIteration ? 'nodes.iteration.deleteTitle' : 'nodes.loop.deleteTitle'],
+                  { ns: 'workflow' },
+                ),
+                desc: t(
+                  ($) => $[isIteration ? 'nodes.iteration.deleteDesc' : 'nodes.loop.deleteDesc'],
+                  { ns: 'workflow' },
+                ),
                 onConfirm: () => {
-                  iterationChildren.forEach((child) => {
-                    handleNodeDelete(child.id)
-                  })
-                  handleNodeDelete(nodeId)
+                  deleteContainer()
                   handleSyncWorkflowDraft()
                   setShowConfirm(undefined)
                 },
               })
-              return
             }
           }
-        }
-      }
-
-      if (currentNode.data.type === BlockEnum.Loop) {
-        const loopChildren = nodes.filter((node) => node.parentId === currentNode.id)
-
-        if (loopChildren.length) {
-          if (currentNode.data._isBundled) {
-            loopChildren.forEach((child) => {
-              handleNodeDelete(child.id)
-            })
-            return handleNodeDelete(nodeId)
-          } else {
-            if (loopChildren.length === 1) {
-              handleNodeDelete(loopChildren[0]!.id)
-              handleNodeDelete(nodeId)
-
-              return
-            }
-            const { setShowConfirm, showConfirm } = workflowStore.getState()
-
-            if (!showConfirm) {
-              setShowConfirm({
-                title: t(($) => $['nodes.loop.deleteTitle'], { ns: 'workflow' }),
-                desc: t(($) => $['nodes.loop.deleteDesc'], { ns: 'workflow' }),
-                onConfirm: () => {
-                  loopChildren.forEach((child) => {
-                    handleNodeDelete(child.id)
-                  })
-                  handleNodeDelete(nodeId)
-                  handleSyncWorkflowDraft()
-                  setShowConfirm(undefined)
-                },
-              })
-              return
-            }
-          }
+          return
         }
       }
 
@@ -801,13 +775,13 @@ export const useNodesInteractions = () => {
         })
         draft.splice(currentNodeIndex, 1)
       })
-      setNodes(newNodes, true, 'nodes:perform-batch-cascade-delete')
       const newEdges = produce(edges, (draft) => {
         return draft.filter(
           (edge) => !connectedEdges.some((connectedEdge) => connectedEdge.id === edge.id),
         )
       })
-      setEdges(newEdges)
+      if (!setGraph(newNodes, newEdges, true, { source: 'nodes:perform-batch-cascade-delete' }))
+        return
       handleSyncWorkflowDraft()
 
       if (currentNode.type === CUSTOM_NOTE_NODE) {
@@ -829,6 +803,7 @@ export const useNodesInteractions = () => {
       t,
       nodesMetaDataMap,
       deleteNodeInspectorVars,
+      startUndoGroup,
     ],
   )
 
@@ -839,7 +814,7 @@ export const useNodesInteractions = () => {
     ) => {
       if (getNodesReadOnly()) return
 
-      const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+      const { nodes, setNodes, edges, setGraph } = collaborativeWorkflow.getState()
       const nodeMetaData = nodesMetaDataMap?.[nodeType]
       if (!nodeMetaData) return
       const { defaultValue } = nodeMetaData
@@ -1020,8 +995,7 @@ export const useNodesInteractions = () => {
           if (newEdge) draft.push(newEdge)
         })
 
-        setNodes(newNodes)
-        setEdges(newEdges)
+        if (!setGraph(newNodes, newEdges)) return
       }
       if (!prevNodeId && nextNodeId) {
         const nextNodeIndex = nodes.findIndex((node) => node.id === nextNodeId)
@@ -1154,8 +1128,7 @@ export const useNodesInteractions = () => {
             draft.push(newEdge)
           })
 
-          setNodes(newNodes)
-          setEdges(newEdges)
+          if (!setGraph(newNodes, newEdges)) return
         } else {
           setNodes(newNodes)
         }
@@ -1293,7 +1266,6 @@ export const useNodesInteractions = () => {
           if (newIterationStartNode) draft.push(newIterationStartNode)
           if (newLoopStartNode) draft.push(newLoopStartNode)
         })
-        setNodes(newNodes)
         if (
           newNode.data.type === BlockEnum.VariableAssigner ||
           newNode.data.type === BlockEnum.VariableAggregator
@@ -1323,16 +1295,18 @@ export const useNodesInteractions = () => {
 
           if (newNextEdge) draft.push(newNextEdge)
         })
-        setEdges(newEdges)
+        if (!setGraph(newNodes, newEdges)) return
       }
       if (isAgentV2NodeData(newNode.data) && needsInlineAgentBindingCreation(newNode.data)) {
         saveStateToHistory(WorkflowHistoryEvent.NodeAdd, { nodeId: newNode.id })
         createInlineAgentBindingForNode(newNode.id, {
           onError: () => {
-            const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
-            setNodes(nodes.filter((node) => node.id !== newNode.id))
-            setEdges(
+            const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
+            setGraph(
+              nodes.filter((node) => node.id !== newNode.id),
               edges.filter((edge) => edge.source !== newNode.id && edge.target !== newNode.id),
+              true,
+              { origin: 'sys:hydrate' },
             )
           },
         })
@@ -1364,7 +1338,7 @@ export const useNodesInteractions = () => {
     ) => {
       if (getNodesReadOnly()) return
 
-      const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+      const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
       const nodeMetaData = nodesMetaDataMap?.[nodeType]
       if (!nodeMetaData) return
       const { defaultValue } = nodeMetaData
@@ -1533,11 +1507,10 @@ export const useNodesInteractions = () => {
           }
         })
       })
-      setNodes(newNodes)
       const remainingEdges = edges.filter(
         (edge) => !connectedEdges.some((connectedEdge) => connectedEdge.id === edge.id),
       )
-      setEdges([...remainingEdges, ...reconnectedEdges])
+      if (!setGraph(newNodes, [...remainingEdges, ...reconnectedEdges])) return
       if (nodeType === BlockEnum.TriggerWebhook) {
         handleSyncWorkflowDraft(true, true, {
           onSuccess: () => autoGenerateWebhookUrl(newCurrentNode.id),
@@ -1548,9 +1521,7 @@ export const useNodesInteractions = () => {
       ) {
         createInlineAgentBindingForNode(newCurrentNode.id, {
           onError: () => {
-            const { setNodes, setEdges } = collaborativeWorkflow.getState()
-            setNodes(nodes)
-            setEdges(edges)
+            setGraph(nodes, edges, true, { origin: 'sys:hydrate' })
           },
         })
       } else {
@@ -1580,7 +1551,7 @@ export const useNodesInteractions = () => {
         node.data.selected = false
       })
     })
-    setNodes(newNodes)
+    setNodes(newNodes, false)
   }, [collaborativeWorkflow])
 
   const handleNodeContextMenu = useCallback(
@@ -1733,7 +1704,7 @@ export const useNodesInteractions = () => {
 
     if (!validatedClipboardElements.length) return
 
-    const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+    const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
     const insertionBlocker = getHumanInputNodesInsertionBlocker(nodes, validatedClipboardElements)
     if (insertionBlocker) {
       notifyHumanInputInsertionBlocked(insertionBlocker, t)
@@ -2193,8 +2164,7 @@ export const useNodesInteractions = () => {
       draft.push(...nodesToPaste)
     })
 
-    setNodes(newNodes)
-    setEdges([...edges, ...edgesToPaste])
+    if (!setGraph(newNodes, [...edges, ...edgesToPaste])) return
     saveStateToHistory(WorkflowHistoryEvent.NodePaste, {
       nodeId: nodesToPaste?.[0]?.id,
     })
@@ -2232,7 +2202,12 @@ export const useNodesInteractions = () => {
     const bundledNodes = nodes.filter((node) => node.data._isBundled)
 
     if (bundledNodes.length) {
-      bundledNodes.forEach((node) => handleNodeDelete(node.id))
+      const endUndoGroup = startUndoGroup()
+      try {
+        bundledNodes.forEach((node) => handleNodeDelete(node.id))
+      } finally {
+        endUndoGroup?.()
+      }
 
       return
     }
@@ -2243,7 +2218,7 @@ export const useNodesInteractions = () => {
     const selectedNode = nodes.find((node) => node.data.selected)
 
     if (selectedNode) handleNodeDelete(selectedNode.id)
-  }, [collaborativeWorkflow, getNodesReadOnly, handleNodeDelete])
+  }, [collaborativeWorkflow, getNodesReadOnly, handleNodeDelete, startUndoGroup])
 
   const handleNodeResize = useCallback(
     (nodeId: string, params: ResizeParamsWithDirection) => {
@@ -2309,7 +2284,7 @@ export const useNodesInteractions = () => {
     (nodeId: string) => {
       if (getNodesReadOnly()) return
 
-      const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+      const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
       const currentNode = nodes.find((node) => node.id === nodeId)!
       const connectedEdges = getConnectedEdges([currentNode], edges)
       const nodesConnectedSourceOrTargetHandleIdsMap = getNodesConnectedSourceOrTargetHandleIdsMap(
@@ -2326,62 +2301,52 @@ export const useNodesInteractions = () => {
           }
         })
       })
-      setNodes(newNodes)
       const newEdges = produce(edges, (draft) => {
         return draft.filter(
           (edge) => !connectedEdges.some((connectedEdge) => connectedEdge.id === edge.id),
         )
       })
-      setEdges(newEdges)
+      if (!setGraph(newNodes, newEdges)) return
       handleSyncWorkflowDraft()
       saveStateToHistory(WorkflowHistoryEvent.EdgeDelete)
     },
     [collaborativeWorkflow, getNodesReadOnly, handleSyncWorkflowDraft, saveStateToHistory],
   )
 
-  const handleHistoryBack = useCallback(() => {
-    if (getNodesReadOnly() || getWorkflowReadOnly()) return
+  const applyHistory = useCallback(
+    (action: 'undo' | 'redo') => {
+      if (getNodesReadOnly() || getWorkflowReadOnly()) return
 
-    undo()
-    const { edges, nodes } = workflowHistoryStore.getState()
-    if (edges.length === 0 && nodes.length === 0) return
-    const { setNodes, setEdges } = collaborativeWorkflow.getState()
+      const isCollaborative = isCollaborativeHistoryActive()
+      const applied = action === 'undo' ? undo() : redo()
+      if (!applied) return
 
-    const shouldBroadcast = collaborationManager.isConnected()
-    setEdges(edges, shouldBroadcast)
-    setNodes(nodes, shouldBroadcast, 'nodes:history-back')
-    if (shouldBroadcast) collaborationManager.emitHistoryAction('undo')
-    workflowStore.setState({ contextMenuTarget: undefined })
-  }, [
-    collaborativeWorkflow,
-    workflowStore,
-    undo,
-    workflowHistoryStore,
-    getNodesReadOnly,
-    getWorkflowReadOnly,
-  ])
+      if (isCollaborative) {
+        handleSyncWorkflowDraft()
+        collaborationManager.emitHistoryAction(action)
+      } else {
+        const { nodes, edges } = workflowHistoryStore.getState()
+        if (!nodes.length && !edges.length) return
 
-  const handleHistoryForward = useCallback(() => {
-    if (getNodesReadOnly() || getWorkflowReadOnly()) return
+        collaborativeWorkflow.setGraph(nodes, edges, false)
+      }
+      workflowStore.setState({ contextMenuTarget: undefined })
+    },
+    [
+      getNodesReadOnly,
+      getWorkflowReadOnly,
+      isCollaborativeHistoryActive,
+      undo,
+      redo,
+      handleSyncWorkflowDraft,
+      workflowHistoryStore,
+      collaborativeWorkflow,
+      workflowStore,
+    ],
+  )
 
-    redo()
-    const { edges, nodes } = workflowHistoryStore.getState()
-    if (edges.length === 0 && nodes.length === 0) return
-    const { setNodes, setEdges } = collaborativeWorkflow.getState()
-
-    const shouldBroadcast = collaborationManager.isConnected()
-    setEdges(edges, shouldBroadcast)
-    setNodes(nodes, shouldBroadcast, 'nodes:history-forward')
-    if (shouldBroadcast) collaborationManager.emitHistoryAction('redo')
-    workflowStore.setState({ contextMenuTarget: undefined })
-  }, [
-    collaborativeWorkflow,
-    redo,
-    workflowStore,
-    workflowHistoryStore,
-    getNodesReadOnly,
-    getWorkflowReadOnly,
-  ])
+  const handleHistoryBack = useCallback(() => applyHistory('undo'), [applyHistory])
+  const handleHistoryForward = useCallback(() => applyHistory('redo'), [applyHistory])
 
   const [isDimming, setIsDimming] = useState(false)
   /** Add opacity-30 to all nodes except the nodeId */
@@ -2435,7 +2400,7 @@ export const useNodesInteractions = () => {
       })
     })
 
-    setNodes(newNodes)
+    setNodes(newNodes, true, { origin: 'sys:ui' })
 
     const tempEdges: Edge[] = []
 
@@ -2480,7 +2445,7 @@ export const useNodesInteractions = () => {
       })
       draft.push(...tempEdges)
     })
-    setEdges(newEdges)
+    setEdges(newEdges, true, { origin: 'sys:ui' })
   }, [isDimming, collaborativeWorkflow])
 
   /** Restore all nodes to full opacity */
@@ -2494,7 +2459,7 @@ export const useNodesInteractions = () => {
       })
     })
 
-    setNodes(newNodes)
+    setNodes(newNodes, true, { origin: 'sys:ui' })
 
     const newEdges = produce(
       edges.filter((e) => !e.data._isTemp),
@@ -2504,7 +2469,7 @@ export const useNodesInteractions = () => {
         })
       },
     )
-    setEdges(newEdges)
+    setEdges(newEdges, true, { origin: 'sys:ui' })
   }, [collaborativeWorkflow])
 
   return {
@@ -2528,6 +2493,7 @@ export const useNodesInteractions = () => {
     handleNodesDuplicate,
     handleNodesDelete,
     handleNodeResize,
+    startUndoGroup,
     handleNodeDisconnect,
     handleHistoryBack,
     handleHistoryForward,

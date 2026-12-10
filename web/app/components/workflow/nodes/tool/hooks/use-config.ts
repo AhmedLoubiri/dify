@@ -1,4 +1,5 @@
 import type { ToolNodeType } from '../types'
+import type { GraphMutationOptions } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import type { ResourceVarInputs } from '@/app/components/workflow/nodes/_base/types'
 import type { InputVar } from '@/app/components/workflow/types'
 import { capitalize } from 'es-toolkit/string'
@@ -57,9 +58,9 @@ const useConfig = (id: string, payload: ToolNodeType) => {
   )
 
   const setInputs = useCallback(
-    (value: ToolNodeType) => {
+    (value: ToolNodeType, options?: GraphMutationOptions) => {
       if (!hasShouldTransferTypeSettingInput) {
-        doSetInputs(value)
+        doSetInputs(value, options)
         return
       }
       const newInputs = produce(value, (draft) => {
@@ -79,7 +80,7 @@ const useConfig = (id: string, payload: ToolNodeType) => {
         })
         draft.tool_configurations = newConfig
       })
-      doSetInputs(newInputs)
+      doSetInputs(newInputs, options)
     },
     [doSetInputs, formSchemas, hasShouldTransferTypeSettingInput],
   )
@@ -127,7 +128,7 @@ const useConfig = (id: string, payload: ToolNodeType) => {
     if (inputsWithDefaultValue === inputs) return
 
     const { setControlPromptEditorRerenderKey } = workflowStore.getState()
-    setInputs(inputsWithDefaultValue)
+    setInputs(inputsWithDefaultValue, { origin: 'sys:hydrate' })
     const rerenderTimeout = setTimeout(() => setControlPromptEditorRerenderKey(Date.now()))
 
     return () => {

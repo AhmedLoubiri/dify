@@ -2,8 +2,14 @@ import { act } from '@testing-library/react'
 import { useStoreApi } from 'reactflow'
 import { createEdge, createNode } from '../../__tests__/fixtures'
 import { renderWorkflowFlowHook } from '../../__tests__/workflow-test-env'
+import { createCollaborationTestEnvironment } from '../../collaboration/core/__tests__/test-collaboration-session'
+import { collaborationManager } from '../../collaboration/core/collaboration-manager'
 import { BlockEnum } from '../../types'
-import { useWorkflowHistory, WorkflowHistoryEvent } from '../use-workflow-history'
+import {
+  useWorkflowHistory,
+  useWorkflowHistoryStatus,
+  WorkflowHistoryEvent,
+} from '../use-workflow-history'
 
 const nodes = [
   createNode({ id: 'start', data: { type: BlockEnum.Start, title: 'Start', selected: true } }),
@@ -51,19 +57,27 @@ it('coalesces saves across rerenders and supports undo, redo and callback remova
     expect(saved.nodes[0]?.data).toMatchObject({ title: 'Updated', selected: false })
     expect(saved.edges).toEqual([expect.objectContaining({ id: 'connection', selected: false })])
 
-    act(() => result.current.undo())
+    act(() => {
+      result.current.undo()
+    })
     expect(result.current.store.getState().nodes[0]?.data.title).toBe('Start')
     expect(onUndo).toHaveBeenCalledTimes(1)
-    act(() => result.current.redo())
+    act(() => {
+      result.current.redo()
+    })
     expect(result.current.store.getState()).toEqual(saved)
     expect(onRedo).toHaveBeenCalledTimes(1)
     act(() => {
       unsubscribeUndo()
       unsubscribeRedo()
     })
-    act(() => result.current.undo())
+    act(() => {
+      result.current.undo()
+    })
     expect(result.current.store.getState().nodes[0]?.data.title).toBe('Start')
-    act(() => result.current.redo())
+    act(() => {
+      result.current.redo()
+    })
     expect(result.current.store.getState()).toEqual(saved)
     expect(onUndo).toHaveBeenCalledTimes(1)
     expect(onRedo).toHaveBeenCalledTimes(1)
@@ -71,4 +85,75 @@ it('coalesces saves across rerenders and supports undo, redo and callback remova
     vi.clearAllTimers()
     vi.useRealTimers()
   }
+})
+
+describe('draft session history', () => {
+  const { createSession, setup, cleanup } = createCollaborationTestEnvironment()
+  const resource = {
+    kind: 'app',
+    appId: 'history-app',
+    mode: 'advanced-chat',
+    collaborationEnabled: true,
+  } as const
+  const renderHistory = () =>
+    renderWorkflowFlowHook(
+      () => ({ ...useWorkflowHistory(), status: useWorkflowHistoryStatus() }),
+      { resource, historyStore: {} },
+    )
+
+  beforeEach(setup)
+  afterEach(cleanup)
+
+  it('keeps routing to Loro during a transport disconnect even with local history available', async () => {
+    const original = createNode({ id: 'first' })
+    const session = await createSession({
+      manager: collaborationManager,
+      appId: resource.appId,
+      nodes: [original],
+    })
+    const { result } = renderHistory()
+    const undo = vi.spyOn(collaborationManager, 'undo')
+    act(() => {
+      result.current.store.setState({
+        nodes: [createNode({ id: 'local-snapshot' })],
+        edges: [],
+        workflowHistoryEvent: WorkflowHistoryEvent.NodeAdd,
+      })
+      collaborationManager.setNodes([original], [createNode({ id: 'loro-edit' })])
+      session.receive('disconnect', 'transport close')
+    })
+
+    expect(collaborationManager.isConnected()).toBe(false)
+    expect(result.current.status).toEqual({ isCollaborative: true, canUndo: true, canRedo: false })
+    act(() => {
+      result.current.undo()
+    })
+    expect(undo).toHaveBeenCalledOnce()
+    expect(result.current.store.getState().nodes.map(({ id }) => id)).toEqual(['local-snapshot'])
+  })
+
+  it('uses local history when the initial connection enters single-machine fallback', async () => {
+    const session = await createSession({
+      manager: collaborationManager,
+      appId: resource.appId,
+      connected: false,
+      role: 'pending',
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    session.receive('connect_error', new Error('Local socket unavailable'))
+    const { result } = renderHistory()
+    act(() => {
+      result.current.store.setState({
+        nodes: [createNode({ id: 'local-snapshot' })],
+        edges: [],
+        workflowHistoryEvent: WorkflowHistoryEvent.NodeAdd,
+      })
+    })
+    expect(result.current.status).toEqual({ isCollaborative: false, canUndo: true, canRedo: false })
+    act(() => {
+      result.current.undo()
+    })
+    expect(result.current.store.getState().nodes).toEqual([])
+    expect(result.current.status.canRedo).toBe(true)
+  })
 })

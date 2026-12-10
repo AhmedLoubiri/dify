@@ -171,9 +171,7 @@ describe('useConfigVision', () => {
       result.current.handleModelChanged()
     })
 
-    expect(onChange).toHaveBeenCalledWith({
-      enabled: false,
-    })
+    expect(onChange).toHaveBeenCalledWith({ enabled: false }, { origin: 'sys:hydrate' })
   })
 
   it('should reset enabled vision configs when the model changes but still supports vision', () => {
@@ -209,12 +207,15 @@ describe('useConfigVision', () => {
       result.current.handleModelChanged()
     })
 
-    expect(onChange).toHaveBeenCalledWith({
-      enabled: true,
-      configs: {
-        detail: Resolution.high,
-        variable_selector: [],
+    expect(onChange).toHaveBeenCalledWith(
+      {
+        enabled: true,
+        configs: {
+          detail: Resolution.high,
+          variable_selector: [],
+        },
       },
-    })
+      { origin: 'sys:hydrate' },
+    )
   })
 })

@@ -114,6 +114,7 @@ it('broadcasts external agent configuration and its connections through edits', 
   expect(mocks.setEdges).toHaveBeenLastCalledWith(
     [expect.objectContaining({ id: oldEdge.id })],
     [expect.objectContaining({ id: oldEdge.id }), expect.objectContaining(connection)],
+    undefined,
   )
 
   const editedAgent = {

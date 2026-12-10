@@ -5,7 +5,7 @@ import type { consoleClient } from '@/service/console'
 import { zWorkflowAgentComposerResponse } from '@dify/contracts/api/console/apps/zod.gen'
 import { act, waitFor } from '@testing-library/react'
 import { use, useLayoutEffect } from 'react'
-import { useEdges, useNodes } from 'reactflow'
+import { useEdges, useNodes, useStoreApi } from 'reactflow'
 import { onTestFinished } from 'vite-plus/test'
 import { createExternalAgentWorkflowPreviewData } from '@/features/agent-v2/external-agent/workflow-preview/defaults'
 import { isExternalAgentWorkflowPreviewData } from '@/features/agent-v2/external-agent/workflow-preview/types'
@@ -15,6 +15,8 @@ import { createConsoleQueryWrapper, seedAppDslVersion } from '@/test/console/que
 import { createDeferred } from '@/test/deferred'
 import { createEdge, createNode } from '../../__tests__/fixtures'
 import { renderWorkflowFlowHook } from '../../__tests__/workflow-test-env'
+import { createCollaborationTestEnvironment } from '../../collaboration/core/__tests__/test-collaboration-session'
+import { collaborationManager } from '../../collaboration/core/collaboration-manager'
 import { WORKFLOW_COMMON_NODES } from '../../constants/node'
 import { HooksStoreContext } from '../../hooks-store/store'
 import { useWorkflowNodeCatalog } from '../../node-catalog'
@@ -83,6 +85,7 @@ function useEditingCommands() {
     ...useNodesInteractions(),
     nodes: useNodes<Node['data']>(),
     edges: useEdges<Edge['data']>(),
+    canvas: useStoreApi(),
   }
 }
 function setup({
@@ -90,11 +93,13 @@ function setup({
   edges = [],
   chatflow = false,
   readonly = false,
+  collaborationEnabled = false,
 }: {
   nodes?: Node[]
   edges?: Edge[]
   chatflow?: boolean
   readonly?: boolean
+  collaborationEnabled?: boolean
 } = {}) {
   const { queryClient } = createConsoleQueryWrapper()
   seedModelProviderQueries(queryClient)
@@ -104,7 +109,12 @@ function setup({
     nodes,
     edges,
     queryClient,
-    resource: { kind: 'app', appId: 'app-1', mode: chatflow ? 'advanced-chat' : 'workflow' },
+    resource: {
+      kind: 'app',
+      appId: 'app-1',
+      mode: chatflow ? 'advanced-chat' : 'workflow',
+      collaborationEnabled,
+    },
     historyStore: { nodes, edges },
     initialStoreState: { canvasReadOnly: readonly },
     hooksStoreProps: { doSyncWorkflowDraft: sync },
@@ -125,6 +135,52 @@ beforeEach(async () => {
   releaseGate.enabled = true
   createAgent.mockReset()
   await navigator.clipboard.writeText('')
+})
+
+it('schedules a draft save of the projected collaborative graph after undo and redo', async () => {
+  const collaboration = createCollaborationTestEnvironment()
+  collaboration.setup()
+  onTestFinished(collaboration.cleanup)
+  const first = codeNode('a')
+  const second = codeNode('b')
+  const edge = createEdge({ source: first.id, target: second.id })
+  const view = setup({ nodes: [first, second], edges: [edge], collaborationEnabled: true })
+  const canvas = view.result.current.canvas
+  const drafts: { nodeIds: string[]; edgeIds: string[] }[] = []
+  view.sync.mockImplementation(async () => {
+    const { getNodes, edges } = canvas.getState()
+    drafts.push({
+      nodeIds: getNodes()
+        .map(({ id }) => id)
+        .sort(),
+      edgeIds: edges.map(({ id }) => id),
+    })
+    return null
+  })
+  await act(async () => {
+    await collaboration.createSession({
+      manager: collaborationManager,
+      appId: 'app-1',
+      reactFlowStore: {
+        getState: () => ({ ...canvas.getState(), getEdges: () => canvas.getState().edges }),
+      },
+    })
+  })
+
+  act(() => {
+    view.result.current.handleNodeDelete(second.id)
+    view.store.getState().flushPendingSync()
+    view.result.current.handleHistoryBack()
+    view.store.getState().flushPendingSync()
+    view.result.current.handleHistoryForward()
+    view.store.getState().flushPendingSync()
+  })
+  expect(drafts).toEqual([
+    { nodeIds: [first.id], edgeIds: [] },
+    { nodeIds: [first.id, second.id], edgeIds: [edge.id] },
+    { nodeIds: [first.id], edgeIds: [] },
+  ])
+  expect(view.store.temporal.getState().pastStates).toEqual([])
 })
 
 it.each(['add', 'replace'] as const)(

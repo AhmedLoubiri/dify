@@ -54,7 +54,7 @@ const useConfig = (id: string, payload: HttpNodeType) => {
 
   const syncDefaultConfig = useEffectEvent(() => {
     if (!hasDefaultConfig || readOnly) return
-    setInputs(inputs)
+    setInputs(inputs, { origin: 'sys:hydrate' })
   })
 
   useEffect(() => {

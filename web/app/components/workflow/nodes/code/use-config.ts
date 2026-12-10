@@ -97,10 +97,13 @@ const useConfig = (id: string, payload: CodeNodeType) => {
 
     const isReady = defaultConfig && Object.keys(defaultConfig).length > 0
     if (isReady) {
-      setInputs({
-        ...inputs,
-        ...defaultConfig,
-      })
+      setInputs(
+        {
+          ...inputs,
+          ...defaultConfig,
+        },
+        { origin: 'sys:hydrate' },
+      )
     }
   })
 

@@ -234,19 +234,15 @@ export const Workflow = memo(
       setNodesOnlyChangeWithData(currentNodes as Node[])
     }, [currentNodes, setNodesOnlyChangeWithData])
     useEffect(() => {
+      if (!isCollaborationEnabled) return
+
       return collaborationManager.onGraphImport(
         ({ nodes: importedNodes, edges: importedEdges }) => {
-          if (!isEqual(nodes, importedNodes)) {
-            setNodes(importedNodes)
-            collaborativeWorkflow.setNodes(importedNodes, false)
-          }
-          if (!isEqual(edges, importedEdges)) {
-            setEdges(importedEdges)
-            collaborativeWorkflow.setEdges(importedEdges, false)
-          }
+          setNodes((previous) => (isEqual(previous, importedNodes) ? previous : importedNodes))
+          setEdges((previous) => (isEqual(previous, importedEdges) ? previous : importedEdges))
         },
       )
-    }, [collaborativeWorkflow, edges, nodes, setEdges, setNodes])
+    }, [isCollaborationEnabled, setEdges, setNodes])
 
     useEffect(() => {
       return collaborationManager.onHistoryAction(() => {
@@ -465,6 +461,8 @@ export const Workflow = memo(
       handleSelectionStart,
       handleSelectionChange,
       handleSelectionDrag,
+      handleSelectionDragStart,
+      handleSelectionDragStop,
       handleSelectionContextMenu,
     } = useSelectionInteractions()
     const { handlePaneContextMenu } = usePanelInteractions()
@@ -595,6 +593,8 @@ export const Workflow = memo(
             onSelectionStart={handleSelectionStart}
             onSelectionChange={handleSelectionChange}
             onSelectionDrag={handleSelectionDrag}
+            onSelectionDragStart={handleSelectionDragStart}
+            onSelectionDragStop={handleSelectionDragStop}
             onPaneContextMenu={handlePaneContextMenu}
             onSelectionContextMenu={handleSelectionContextMenu}
             connectionLineComponent={CustomConnectionLine}

@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from 'react'
 import type { HumanInputMigrationBlocker } from './types'
+import type { GraphMutationOptions } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import type { Edge, Node } from '@/app/components/workflow/types'
 import { Collapsible, CollapsiblePanel } from '@langgenius/dify-ui/collapsible'
 import { useMutation } from '@tanstack/react-query'
@@ -66,7 +67,7 @@ const ActiveHumanInputMigrationProvider = ({
   const store = useStoreApi()
   const collaborativeWorkflow = useCollaborativeWorkflow()
   const { doSyncWorkflowDraft } = useNodesSyncDraft()
-  const { saveStateToHistory } = useWorkflowHistory()
+  const { saveStateToHistory, clearCollaborativeUndoStack } = useWorkflowHistory()
   const { nodesMap } = useNodesMetaData()
   const canvasDialogId = useId()
   const [dialogOwner, setDialogOwner] = useState<string | null>(null)
@@ -93,9 +94,8 @@ const ActiveHumanInputMigrationProvider = ({
   const migrationApi = useMemo(() => createHumanInputMigrationApi(), [])
 
   const replaceGraph = useCallback(
-    (graph: { nodes: Node[]; edges: Edge[] }, source: string) => {
-      collaborativeWorkflow.setNodes(graph.nodes, true, source)
-    },
+    (graph: { nodes: Node[]; edges: Edge[] }, options: GraphMutationOptions) =>
+      collaborativeWorkflow.setGraph(graph.nodes, graph.edges, true, options),
     [collaborativeWorkflow],
   )
 
@@ -113,10 +113,12 @@ const ActiveHumanInputMigrationProvider = ({
         migrationApi,
         replaceGraph,
         syncDraft: () => syncHumanInputDraft(doSyncWorkflowDraft),
-        saveHistory: (migratedNodeIds) =>
+        saveHistory: (migratedNodeIds) => {
+          if (!canApplyRef.current || clearCollaborativeUndoStack()) return
           saveStateToHistory(WorkflowHistoryEvent.HumanInputMigration, {
             nodeId: migratedNodeIds[0],
-          }),
+          })
+        },
       }),
     onSuccess: (result) => {
       if (result.status === 'success' || result.status === 'noop') setDialogOwner(null)

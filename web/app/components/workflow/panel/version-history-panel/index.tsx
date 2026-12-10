@@ -238,6 +238,7 @@ export const VersionHistoryPanel = ({ latestVersionId }: VersionHistoryPanelProp
 
   const emitRestoreComplete = useCallback(
     async (item: WorkflowVersionListItem, success: boolean, errorMessage?: string) => {
+      if (resource.kind !== 'app') return
       try {
         const { collaborationManager } =
           await import('../../collaboration/core/collaboration-manager')
@@ -250,7 +251,7 @@ export const VersionHistoryPanel = ({ latestVersionId }: VersionHistoryPanelProp
         console.error('Failed to emit restore complete:', error)
       }
     },
-    [],
+    [resource],
   )
 
   const emitWorkflowUpdate = useCallback(async () => {
@@ -282,7 +283,9 @@ export const VersionHistoryPanel = ({ latestVersionId }: VersionHistoryPanelProp
         setCurrentVersion(item)
         workflowStore.setState({ isRestoring: false })
         workflowStore.setState({ backupDraft: undefined })
-        handleRefreshWorkflowDraft()
+        if (resource.kind === 'app' && resource.collaborationEnabled)
+          handleRefreshWorkflowDraft(false, { resetCollaborativeGraph: true })
+        else handleRefreshWorkflowDraft()
         toast.success(
           t(($) => $['versionHistory.action.restoreSuccess'], { ns: 'workflowHistory' }),
         )
@@ -307,6 +310,7 @@ export const VersionHistoryPanel = ({ latestVersionId }: VersionHistoryPanelProp
       setCurrentVersion,
       workflowStore,
       handleRefreshWorkflowDraft,
+      resource,
       t,
       deleteAllInspectVars,
       invalidAllLastRun,

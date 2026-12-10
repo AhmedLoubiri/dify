@@ -38,6 +38,8 @@ export const createCollaborationTestEnvironment = () => {
     nodes = [],
     edges = [],
     preserveEmits = false,
+    manager = new CollaborationManager(),
+    reactFlowStore,
   }: {
     appId?: string
     connected?: boolean
@@ -45,10 +47,11 @@ export const createCollaborationTestEnvironment = () => {
     nodes?: Node[]
     edges?: Edge[]
     preserveEmits?: boolean
+    manager?: CollaborationManager
+    reactFlowStore?: Parameters<CollaborationManager['connect']>[1]
   } = {}) => {
     const transport = createSocket(`socket-${appId}`, connected)
     transports.set(appId, transport)
-    const manager = new CollaborationManager()
     const state = {
       getNodes: () => nodes,
       setNodes: (next: Node[]) => {
@@ -60,7 +63,7 @@ export const createCollaborationTestEnvironment = () => {
       },
     }
     const store = { getState: () => state }
-    const connectionId = await connect(manager, appId, store)
+    const connectionId = await connect(manager, appId, reactFlowStore ?? store)
     if (role !== 'pending') {
       transport.receive('status', { isLeader: role === 'leader' })
       if (connected) transport.acknowledge('user_connect', { msg: 'connected' })

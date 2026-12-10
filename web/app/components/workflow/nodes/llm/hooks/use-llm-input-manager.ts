@@ -1,4 +1,5 @@
 import type { LLMNodeType } from '../types'
+import type { GraphMutationOptions } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import type { PromptItem, RolePrefix } from '@/app/components/workflow/types'
 import { produce } from 'immer'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -22,7 +23,7 @@ export type LLMDefaultConfig = {
 
 type Params = {
   inputs: LLMNodeType
-  doSetInputs: (inputs: LLMNodeType) => void
+  doSetInputs: (inputs: LLMNodeType, options?: GraphMutationOptions) => void
   defaultConfig?: LLMDefaultConfig
   isChatModel: boolean
 }
@@ -39,17 +40,17 @@ const useLLMInputManager = ({ inputs, doSetInputs, defaultConfig, isChatModel }:
   }, [inputs])
 
   const setInputs = useCallback(
-    (newInputs: LLMNodeType) => {
+    (newInputs: LLMNodeType, options?: GraphMutationOptions) => {
       if (newInputs.memory && !newInputs.memory.role_prefix) {
         const payloadWithRolePrefix = produce(newInputs, (draft) => {
           draft.memory!.role_prefix = defaultRolePrefix
         })
-        doSetInputs(payloadWithRolePrefix)
+        doSetInputs(payloadWithRolePrefix, options)
         inputRef.current = payloadWithRolePrefix
         return
       }
 
-      doSetInputs(newInputs)
+      doSetInputs(newInputs, options)
       inputRef.current = newInputs
     },
     [defaultRolePrefix, doSetInputs],
@@ -81,7 +82,7 @@ const useLLMInputManager = ({ inputs, doSetInputs, defaultConfig, isChatModel }:
     const nextInputs = produce(inputs, (draft) => {
       appendDefaultPromptConfig(draft, defaultConfig)
     })
-    setInputs(nextInputs)
+    setInputs(nextInputs, { origin: 'sys:hydrate' })
   }, [appendDefaultPromptConfig, defaultConfig, inputs, setInputs])
 
   return {

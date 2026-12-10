@@ -97,6 +97,7 @@ describe('use-llm-input-manager', () => {
         expect.objectContaining({
           prompt_template: defaultConfig.prompt_templates!.chat_model.prompts,
         }),
+        { origin: 'sys:hydrate' },
       )
     })
   })
@@ -163,6 +164,7 @@ describe('use-llm-input-manager', () => {
           },
         }),
       }),
+      undefined,
     )
   })
 
@@ -197,7 +199,7 @@ describe('use-llm-input-manager', () => {
       result.current.setInputs(payloadWithRolePrefix)
     })
 
-    expect(handleSetInputs).toHaveBeenNthCalledWith(1, payloadWithoutMemory)
-    expect(handleSetInputs).toHaveBeenNthCalledWith(2, payloadWithRolePrefix)
+    expect(handleSetInputs).toHaveBeenNthCalledWith(1, payloadWithoutMemory, undefined)
+    expect(handleSetInputs).toHaveBeenNthCalledWith(2, payloadWithRolePrefix, undefined)
   })
 })

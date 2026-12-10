@@ -1,3 +1,4 @@
+import type { GraphMutationOptions } from '../collaboration/core/collaboration-manager'
 import type { ModelConfig, VisionSetting } from '@/app/components/workflow/types'
 import { produce } from 'immer'
 import { useAtomValue } from 'jotai'
@@ -14,7 +15,7 @@ type Payload = {
 
 type Params = {
   payload: Payload
-  onChange: (payload: Payload) => void
+  onChange: (payload: Payload, options?: GraphMutationOptions) => void
 }
 const useConfigVision = (
   model: ModelConfig,
@@ -69,19 +70,23 @@ const useConfigVision = (
   const handleModelChanged = useCallback(() => {
     const isVisionModel = getIsVisionModel()
     if (!isVisionModel) {
-      handleVisionResolutionEnabledChange(false)
+      const { configs: _configs, ...nextPayload } = payload
+      onChange({ ...nextPayload, enabled: false }, { origin: 'sys:hydrate' })
       return
     }
     if (payload.enabled) {
-      onChange({
-        enabled: true,
-        configs: {
-          detail: Resolution.high,
-          variable_selector: [],
+      onChange(
+        {
+          enabled: true,
+          configs: {
+            detail: Resolution.high,
+            variable_selector: [],
+          },
         },
-      })
+        { origin: 'sys:hydrate' },
+      )
     }
-  }, [getIsVisionModel, handleVisionResolutionEnabledChange, onChange, payload.enabled])
+  }, [getIsVisionModel, onChange, payload])
 
   return {
     isVisionModel,

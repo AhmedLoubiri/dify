@@ -430,7 +430,7 @@ export const useInsertSnippet = () => {
 
         if (!snippetNodes.length) return
 
-        const { nodes: currentNodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+        const { nodes: currentNodes, edges, setGraph } = collaborativeWorkflow.getState()
         const insertionBlocker = getHumanInputNodesInsertionBlocker(currentNodes, snippetNodes)
         if (insertionBlocker) {
           notifyHumanInputInsertionBlocked(insertionBlocker, workflowT)
@@ -560,8 +560,7 @@ export const useInsertSnippet = () => {
           }
         })
 
-        if (!setNodes(nextNodes)) return false
-        setEdges([
+        const nextEdges = [
           ...edges
             .filter((edge) => edge.id !== currentEdge?.id)
             .map((edge) => ({
@@ -573,7 +572,8 @@ export const useInsertSnippet = () => {
             })),
           ...insertedEdges,
           ...boundaryEdges,
-        ])
+        ]
+        if (!setGraph(nextNodes, nextEdges)) return false
         saveStateToHistory(WorkflowHistoryEvent.NodePaste, {
           nodeId: remappedGraph.nodes[0]?.id,
         })

@@ -26,17 +26,16 @@ export const useEdgesInteractions = () => {
 
   const deleteEdgeById = useCallback(
     (edgeId: string) => {
-      const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+      const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
       const currentEdgeIndex = edges.findIndex((edge) => edge.id === edgeId)
 
       if (currentEdgeIndex < 0) return
       const currentEdge = edges[currentEdgeIndex]!
       const newNodes = applyConnectedHandleNodeData(nodes, [{ type: 'remove', edge: currentEdge }])
-      setNodes(newNodes)
       const newEdges = produce(edges, (draft) => {
         draft.splice(currentEdgeIndex, 1)
       })
-      setEdges(newEdges)
+      if (!setGraph(newNodes, newEdges)) return
       if (
         clearEdgeMenuIfNeeded({
           contextMenuTarget: workflowStore.getState().contextMenuTarget,
@@ -75,7 +74,7 @@ export const useEdgesInteractions = () => {
     (nodeId: string, branchIds: string[]) => {
       if (getNodesReadOnly()) return false
 
-      const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+      const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
       const edgeWillBeDeleted = edges.filter(
         (edge) =>
           edge.source === nodeId &&
@@ -89,11 +88,10 @@ export const useEdgesInteractions = () => {
         nodes,
         edgeWillBeDeleted.map((edge) => ({ type: 'remove' as const, edge })),
       )
-      setNodes(newNodes)
       const newEdges = produce(edges, (draft) => {
         return draft.filter((edge) => !edgeWillBeDeleted.find((e) => e.id === edge.id))
       })
-      setEdges(newEdges)
+      if (!setGraph(newNodes, newEdges)) return false
       if (
         clearEdgeMenuIfNeeded({
           contextMenuTarget: workflowStore.getState().contextMenuTarget,
@@ -141,7 +139,7 @@ export const useEdgesInteractions = () => {
       if (getNodesReadOnly()) return
 
       const { edges, setEdges } = collaborativeWorkflow.getState()
-      setEdges(updateEdgeSelectionState(edges, changes))
+      setEdges(updateEdgeSelectionState(edges, changes), false)
     },
     [collaborativeWorkflow, getNodesReadOnly],
   )
@@ -150,7 +148,7 @@ export const useEdgesInteractions = () => {
     (nodeId: string, oldHandleId: string, newHandleId: string) => {
       if (getNodesReadOnly()) return
 
-      const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
+      const { nodes, edges, setGraph } = collaborativeWorkflow.getState()
 
       // Find edges connected to the old handle
       const affectedEdges = edges.filter(
@@ -167,7 +165,6 @@ export const useEdgesInteractions = () => {
           edge: { ...edge, sourceHandle: newHandleId },
         })),
       ])
-      setNodes(newNodes)
 
       // Update edges to use new sourceHandle and regenerate edge IDs
       const newEdges = produce(edges, (draft) => {
@@ -178,7 +175,7 @@ export const useEdgesInteractions = () => {
           }
         })
       })
-      setEdges(newEdges)
+      if (!setGraph(newNodes, newEdges)) return
       if (
         clearEdgeMenuIfNeeded({
           contextMenuTarget: workflowStore.getState().contextMenuTarget,
@@ -209,9 +206,9 @@ export const useEdgesInteractions = () => {
       e.preventDefault()
 
       const { nodes, setNodes, edges, setEdges } = collaborativeWorkflow.getState()
-      setEdges(buildContextMenuEdges(edges, edge.id))
+      setEdges(buildContextMenuEdges(edges, edge.id), false)
       if (nodes.some((node) => node.data.selected || node.selected || node.data._isBundled)) {
-        setNodes(clearNodeSelectionState(nodes))
+        setNodes(clearNodeSelectionState(nodes), false)
       }
 
       workflowStore.setState({

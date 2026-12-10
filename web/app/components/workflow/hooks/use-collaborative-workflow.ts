@@ -1,35 +1,12 @@
+import type { GraphMutationOptions } from '../collaboration/core/collaboration-manager'
 import type { Edge, Node } from '../types'
 import { useCallback, useMemo } from 'react'
 import { useStoreApi } from 'reactflow'
 import { collaborationManager } from '../collaboration/core/collaboration-manager'
-
-const sanitizeNodeForBroadcast = (node: Node): Node => {
-  if (!node.data) return node
-
-  if (!Object.prototype.hasOwnProperty.call(node.data, 'selected')) return node
-
-  const sanitizedData = { ...node.data }
-  delete (sanitizedData as Record<string, unknown>).selected
-
-  return {
-    ...node,
-    data: sanitizedData,
-  }
-}
-
-const sanitizeEdgeForBroadcast = (edge: Edge): Edge => {
-  if (!edge.data) return edge
-
-  if (!Object.prototype.hasOwnProperty.call(edge.data, '_connectedNodeIsSelected')) return edge
-
-  const sanitizedData = { ...edge.data }
-  delete (sanitizedData as Record<string, unknown>)._connectedNodeIsSelected
-
-  return {
-    ...edge,
-    data: sanitizedData,
-  }
-}
+import {
+  sanitizeEdgeForBroadcast,
+  sanitizeNodeForBroadcast,
+} from '../collaboration/core/graph-projection'
 
 export const useCollaborativeWorkflow = () => {
   const store = useStoreApi()
@@ -39,7 +16,7 @@ export const useCollaborativeWorkflow = () => {
     (
       newNodes: Node[],
       shouldBroadcast: boolean = true,
-      source = 'use-collaborative-workflow:setNodes',
+      options: GraphMutationOptions | string = 'use-collaborative-workflow:setNodes',
     ) => {
       const { getNodes, setNodes: reactFlowSetNodes } = store.getState()
       const oldNodes = getNodes()
@@ -49,7 +26,7 @@ export const useCollaborativeWorkflow = () => {
         collabSetNodes(
           oldNodes.map(sanitizeNodeForBroadcast),
           newNodes.map(sanitizeNodeForBroadcast),
-          source,
+          options,
         )
       }
       reactFlowSetNodes(newNodes)
@@ -59,18 +36,37 @@ export const useCollaborativeWorkflow = () => {
   )
 
   const setEdges = useCallback(
-    (newEdges: Edge[], shouldBroadcast: boolean = true) => {
+    (newEdges: Edge[], shouldBroadcast: boolean = true, options?: GraphMutationOptions) => {
       const { edges, setEdges: reactFlowSetEdges } = store.getState()
       if (shouldBroadcast) {
         if (!collaborationManager.canApplyLocalGraphMutation()) return false
 
-        collabSetEdges(edges.map(sanitizeEdgeForBroadcast), newEdges.map(sanitizeEdgeForBroadcast))
+        collabSetEdges(
+          edges.map(sanitizeEdgeForBroadcast),
+          newEdges.map(sanitizeEdgeForBroadcast),
+          options,
+        )
       }
 
       reactFlowSetEdges(newEdges)
       return true
     },
     [store, collabSetEdges],
+  )
+
+  const setGraph = useCallback(
+    (nodes: Node[], edges: Edge[], shouldBroadcast = true, options?: GraphMutationOptions) => {
+      if (shouldBroadcast) {
+        if (!collaborationManager.canApplyLocalGraphMutation()) return false
+
+        collaborationManager.setGraph(nodes, edges, options)
+      }
+      const state = store.getState()
+      state.setNodes(nodes)
+      state.setEdges(edges)
+      return true
+    },
+    [store],
   )
 
   const collaborativeStore = useCallback(() => {
@@ -81,15 +77,17 @@ export const useCollaborativeWorkflow = () => {
 
       setNodes,
       setEdges,
+      setGraph,
     }
-  }, [store, setNodes, setEdges])
+  }, [store, setNodes, setEdges, setGraph])
 
   return useMemo(
     () => ({
       getState: collaborativeStore,
       setNodes,
       setEdges,
+      setGraph,
     }),
-    [collaborativeStore, setEdges, setNodes],
+    [collaborativeStore, setEdges, setNodes, setGraph],
   )
 }

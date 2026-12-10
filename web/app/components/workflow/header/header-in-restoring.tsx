@@ -132,7 +132,9 @@ const HeaderInRestoring = ({ onRestoreSettled }: HeaderInRestoringProps) => {
       await restoreWorkflow(currentVersion.id)
       workflowStore.setState({ isRestoring: false })
       workflowStore.setState({ backupDraft: undefined })
-      handleRefreshWorkflowDraft()
+      if (resource.kind === 'app' && resource.collaborationEnabled)
+        handleRefreshWorkflowDraft(false, { resetCollaborativeGraph: true })
+      else handleRefreshWorkflowDraft()
       toast.success(t(($) => $['versionHistory.action.restoreSuccess'], { ns: 'workflowHistory' }))
       deleteAllInspectVars()
       invalidAllLastRun()
@@ -151,6 +153,7 @@ const HeaderInRestoring = ({ onRestoreSettled }: HeaderInRestoringProps) => {
       onRestoreSettled?.()
     }
   }, [
+    resource,
     isPlanUnavailable,
     canRestore,
     currentVersion,

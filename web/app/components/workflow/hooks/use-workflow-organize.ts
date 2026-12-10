@@ -25,7 +25,7 @@ export const useWorkflowOrganize = () => {
     if (getNodesReadOnly()) return
 
     workflowStore.setState({ nodeAnimation: true })
-    const { nodes, edges, setNodes } = collaborativeWorkflow.getState()
+    const { nodes, edges } = collaborativeWorkflow.getState()
     const parentNodes = getLayoutContainerNodes(nodes)
 
     const childLayoutEntries = await Promise.all(
@@ -46,14 +46,19 @@ export const useWorkflowOrganize = () => {
       getContainerSizeChanges(parentNodes, childLayoutsMap),
     )
     const layout = await getLayoutByELK(nodesWithUpdatedSizes, edges)
+    const { nodes: currentNodes, edges: currentEdges, setGraph } = collaborativeWorkflow.getState()
+    const currentParents = getLayoutContainerNodes(currentNodes)
     const nextNodes = applyLayoutToNodes({
-      nodes: nodesWithUpdatedSizes,
+      nodes: applyContainerSizeChanges(
+        currentNodes,
+        getContainerSizeChanges(currentParents, childLayoutsMap),
+      ),
       layout,
-      parentNodes,
+      parentNodes: currentParents,
       childLayoutsMap,
     })
 
-    setNodes(nextNodes)
+    if (!setGraph(nextNodes, currentEdges)) return
     reactflow.setViewport({ x: 0, y: 0, zoom: 0.7 })
     saveStateToHistory(WorkflowHistoryEvent.LayoutOrganize)
     setTimeout(() => {

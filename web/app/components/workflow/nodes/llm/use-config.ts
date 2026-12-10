@@ -1,3 +1,4 @@
+import type { GraphMutationOptions } from '../../collaboration/core/collaboration-manager'
 import type { LLMDefaultConfig } from './hooks/use-llm-input-manager'
 import type { LLMNodeType } from './types'
 import type { EnvironmentVariable, ValueSelector } from '@/app/components/workflow/types'
@@ -74,11 +75,11 @@ const useConfig = (id: string, payload: LLMNodeType) => {
     handleModelChanged: handleVisionConfigAfterModelChanged,
   } = useConfigVision(model, {
     payload: inputs.vision,
-    onChange: (newPayload) => {
+    onChange: (newPayload, options) => {
       const newInputs = produce(inputRef.current, (draft) => {
         draft.vision = newPayload
       })
-      setInputs(newInputs)
+      setInputs(newInputs, options)
     },
   })
 
@@ -87,6 +88,7 @@ const useConfig = (id: string, payload: LLMNodeType) => {
       model: { provider: string; modelId: string; mode?: string },
       modelSelector?: ValueSelector,
       completionParams?: LLMNodeType['model']['completion_params'],
+      options?: GraphMutationOptions,
     ) => {
       const nextInputs = produce(inputRef.current, (draft) => {
         draft.model.provider = model.provider
@@ -98,7 +100,7 @@ const useConfig = (id: string, payload: LLMNodeType) => {
         if (isModeChange && defaultConfig && Object.keys(defaultConfig).length > 0)
           appendDefaultPromptConfig(draft, defaultConfig, model.mode === 'chat')
       })
-      setInputs(nextInputs)
+      setInputs(nextInputs, options)
       pendingVisionSyncModelRef.current = {
         provider: model.provider,
         name: model.modelId,
@@ -176,13 +178,18 @@ const useConfig = (id: string, payload: LLMNodeType) => {
       currentModel?.model &&
       !model.provider
     ) {
-      handleModelChanged({
-        provider: currentProvider?.provider,
-        modelId: currentModel?.model,
-        mode: currentModel?.model_properties?.mode as string,
-      })
+      applyModelIdentity(
+        {
+          provider: currentProvider?.provider,
+          modelId: currentModel?.model,
+          mode: currentModel?.model_properties?.mode as string,
+        },
+        undefined,
+        undefined,
+        { origin: 'sys:hydrate' },
+      )
     }
-  }, [model.provider, currentProvider, currentModel, handleModelChanged, isEnvironmentModelSource])
+  }, [model.provider, currentProvider, currentModel, applyModelIdentity, isEnvironmentModelSource])
 
   const handleCompletionParamsChange = useCallback(
     (newParams: LLMNodeType['model']['completion_params']) => {

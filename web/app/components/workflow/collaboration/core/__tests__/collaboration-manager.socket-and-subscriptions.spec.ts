@@ -797,29 +797,43 @@ it('updates panel presence locally and sends open and close events', async () =>
 })
 
 it('restores graph nodes and selection with real undo and redo, ignoring reentrant mutations', async () => {
-  vi.useFakeTimers()
   const node = createNode('n-1', 'Original')
+  const other = createNode('n-2')
   const { manager, state } = await createSession({
-    nodes: [{ ...node, data: { ...node.data, selected: true } }],
+    nodes: [{ ...node, data: { ...node.data, selected: true } }, other],
   })
   manager.clearUndoStack()
   const edited = state
     .getNodes()
-    .map((item) => ({ ...item, data: { ...item.data, title: 'Edited' } }))
+    .map((item) =>
+      item.id === node.id ? { ...item, data: { ...item.data, title: 'Edited' } } : item,
+    )
   manager.setNodes(state.getNodes(), edited)
-  state.setNodes(edited)
+  state.setNodes(
+    edited.map((item) => ({ ...item, data: { ...item.data, selected: item.id === other.id } })),
+  )
   const undoStates = vi.fn()
   manager.onUndoRedoStateChange(undoStates)
+  const setNodes = state.setNodes
+  const echo = vi.spyOn(state, 'setNodes').mockImplementation((nodes) => {
+    manager.setNodes(manager.getNodes(), [])
+    setNodes(nodes)
+  })
   expect(manager.undo()).toBe(true)
-  // While the asynchronous undo is applying, an editor echo must not create a new CRDT edit.
-  manager.setNodes(manager.getNodes(), [])
-  await vi.runAllTimersAsync()
-  expect(state.getNodes()[0]?.data).toMatchObject({ title: 'Original', selected: true })
+  expect(state.getNodes().find(({ id }) => id === node.id)?.data).toMatchObject({
+    title: 'Original',
+    selected: true,
+  })
+  expect(state.getNodes().find((item) => item.data.selected)?.id).toBe(node.id)
   expect(undoStates).toHaveBeenLastCalledWith({ canUndo: false, canRedo: true })
   expect(manager.redo()).toBe(true)
-  await vi.runAllTimersAsync()
-  expect(state.getNodes()[0]?.data).toMatchObject({ title: 'Edited', selected: true })
+  expect(state.getNodes().find(({ id }) => id === node.id)?.data).toMatchObject({
+    title: 'Edited',
+    selected: false,
+  })
+  expect(state.getNodes().find((item) => item.data.selected)?.id).toBe(other.id)
   expect(undoStates).toHaveBeenLastCalledWith({ canUndo: true, canRedo: false })
+  expect(echo).toHaveBeenCalledTimes(2)
   manager.setNodes(manager.getNodes(), [])
   expect(manager.getNodes()).toEqual([])
 })

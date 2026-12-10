@@ -5,7 +5,6 @@ import type {
   JoinFailure,
 } from '@/app/components/workflow/collaboration/types/collaboration'
 import type { Shape as HooksStoreShape } from '@/app/components/workflow/hooks-store/store'
-import type { Edge, Node } from '@/app/components/workflow/types'
 import type { FetchWorkflowDraftResponse } from '@/types/workflow'
 import { Button } from '@langgenius/dify-ui/button'
 import { cn } from '@langgenius/dify-ui/cn'
@@ -14,7 +13,7 @@ import { useAtomValue } from 'jotai'
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useReactFlow } from 'reactflow'
+import { useReactFlow, useStoreApi } from 'reactflow'
 import { useFeatures, useFeaturesStore } from '@/app/components/base/features/hooks'
 import { FILE_EXTS } from '@/app/components/base/prompt-editor/constants'
 import { Workflow } from '@/app/components/workflow'
@@ -96,20 +95,24 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
   })
   const [joinFailure, setJoinFailure] = useState<JoinFailure | null>(null)
   const reactFlow = useReactFlow()
+  const flowStore = useStoreApi()
   const { getWorkflowDraftGraphForCanvas } = useWorkflowDraftGraphForCanvas(appDetail.mode)
 
   const reactFlowStore = useMemo(
     () => ({
-      getState: () => ({
-        getNodes: () => reactFlow.getNodes(),
-        // oxlint-disable-next-line dify/no-raw-reactflow-graph-write -- The collaboration manager applies CRDT imports to the canvas through this adapter.
-        setNodes: (nodesToSet: Node[]) => reactFlow.setNodes(nodesToSet),
-        getEdges: () => reactFlow.getEdges(),
-        // oxlint-disable-next-line dify/no-raw-reactflow-graph-write -- The collaboration manager applies CRDT imports to the canvas through this adapter.
-        setEdges: (edgesToSet: Edge[]) => reactFlow.setEdges(edgesToSet),
-      }),
+      getState: () => {
+        const state = flowStore.getState()
+        return {
+          getNodes: state.getNodes,
+          // oxlint-disable-next-line dify/no-raw-reactflow-graph-write -- The manager projects committed CRDT state to the canvas through this adapter.
+          setNodes: state.setNodes,
+          getEdges: () => state.edges,
+          // oxlint-disable-next-line dify/no-raw-reactflow-graph-write -- The manager projects committed CRDT state to the canvas through this adapter.
+          setEdges: state.setEdges,
+        }
+      },
     }),
-    [reactFlow],
+    [flowStore],
   )
   const { data: currentUserId } = useSuspenseQuery({
     ...userProfileQueryOptions(),

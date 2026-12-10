@@ -1,6 +1,7 @@
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useCallback, useRef } from 'react'
+import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import { workflowAppIdentityAtom } from '@/app/components/workflow/editor-resource/state'
 import { useWorkflowUpdate } from '@/app/components/workflow/hooks/use-workflow-update'
 import { useWorkflowStore } from '@/app/components/workflow/store/workflow'
@@ -12,6 +13,7 @@ import { useWorkflowDraftGraphForCanvas } from './use-workflow-draft-graph-for-c
 type RefreshWorkflowDraftOptions = {
   shouldApply?: () => boolean
   preserveViewport?: boolean
+  resetCollaborativeGraph?: boolean
 }
 
 export const useWorkflowRefreshDraft = () => {
@@ -52,6 +54,8 @@ export const useWorkflowRefreshDraft = () => {
           // Ensure we have a valid workflow structure with viewport
           if (!notUpdateCanvas) {
             const graph = getWorkflowDraftGraphForCanvas(response.graph)
+            if (options?.resetCollaborativeGraph)
+              collaborationManager.replaceGraphFromCommittedDraft(appId, graph.nodes, graph.edges)
             handleUpdateWorkflowCanvas(
               options?.preserveViewport ? { ...graph, viewport: undefined } : graph,
             )

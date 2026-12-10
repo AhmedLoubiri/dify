@@ -88,6 +88,19 @@ const ToolAuthorization = ({ nodeId, providerId, toolIcon, ...props }: ToolAutho
   }
   const cacheDraft = (draft: AppUserAuthDraft) =>
     workflowStore.getState().setNodeAppUserAuthDraft(nodeId, provider, providerId, draft)
+  const selectWorkspaceCredential = (id: string, origin: 'user' | 'sys:hydrate') => {
+    const current = getCurrentNode()
+    if (
+      !current ||
+      getNodesReadOnly() ||
+      (endUserAuthEnabled && getToolAuthorizationTab(current.data) !== 'workspace-auth')
+    )
+      return
+    workflowStore
+      .getState()
+      .cacheNodeWorkspaceCredential(nodeId, provider, providerId, id || undefined)
+    handleNodeDataUpdateWithSyncDraft({ id: nodeId, data: getWorkspaceAuthUpdate(id) }, { origin })
+  }
 
   return (
     <PluginAuth
@@ -99,19 +112,8 @@ const ToolAuthorization = ({ nodeId, providerId, toolIcon, ...props }: ToolAutho
           ...props.nodeAuth,
           disabled: nodesReadOnly || props.nodeAuth.disabled,
           credentialId: currentNode?.data.credential_id,
-          onAuthorizationItemClick: (id) => {
-            const current = getCurrentNode()
-            if (
-              !current ||
-              getNodesReadOnly() ||
-              (endUserAuthEnabled && getToolAuthorizationTab(current.data) !== 'workspace-auth')
-            )
-              return
-            workflowStore
-              .getState()
-              .cacheNodeWorkspaceCredential(nodeId, provider, providerId, id || undefined)
-            handleNodeDataUpdateWithSyncDraft({ id: nodeId, data: getWorkspaceAuthUpdate(id) })
-          },
+          onAuthorizationItemClick: (id) => selectWorkspaceCredential(id, 'user'),
+          onCredentialCreated: (id) => selectWorkspaceCredential(id, 'sys:hydrate'),
         }
       }
       authorizationTab={authorizationTab}
