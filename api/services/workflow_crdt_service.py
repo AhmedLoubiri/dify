@@ -51,10 +51,6 @@ def reset_draft_crdt(session: Session, draft: Workflow) -> DraftGraphReset | Non
     are discarded atomically. With v2 disabled, only apps with an existing checkpoint are reset.
     """
     repository = SQLAlchemyWorkflowCrdtRepository(session)
-    if not dify_config.WORKFLOW_COLLABORATION_V2_ENABLED and not repository.has_state(
-        draft.app_id, tenant_id=draft.tenant_id
-    ):
-        return None
     session.flush()
     epoch, snapshot, _ = build_crdt_store(repository).reset_from_graph(
         draft.app_id, draft.graph_dict, tenant_id=draft.tenant_id
@@ -88,8 +84,7 @@ def ensure_draft_projected(app_id: str, *, tenant_id: str, session: Session) -> 
     Projection owns a separate transaction on the same bind. The caller's work is never committed here.
     The empty-WAL path probes an index and returns before taking any row locks.
     """
-    if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED:
-        flush_crdt_to_draft(app_id, tenant_id=tenant_id, sessions=sessionmaker(session.get_bind().engine))
+    flush_crdt_to_draft(app_id, tenant_id=tenant_id, sessions=sessionmaker(session.get_bind().engine))
 
 
 def flush_crdt_to_draft(app_id: str, *, tenant_id: str, sessions: sessionmaker[Session]) -> CrdtState | None:

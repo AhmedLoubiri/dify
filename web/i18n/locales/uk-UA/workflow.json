@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Відхилити зміни й синхронізувати",
   "collaboration.epochConflictExport": "Експортувати копію DSL і синхронізувати",
   "collaboration.epochConflictTitle": "Робочий процес оновлено в хмарі",
-  "collaboration.historyAction.generic": "Співавтор виконав скасування/повторення",
   "collaboration.joinDenied": "Не вдалося приєднатися до спільного редагування. Перевірте доступ і тариф робочого простору, а потім відкрийте редактор знову.",
   "collaboration.joinUnavailable": "Не вдалося підключитися до спільної роботи. Зміни на цьому полотні можуть бути не збережені.",
   "collaboration.localPersistenceUnavailable": "Локальне сховище недоступне. Залиште цю вкладку відкритою, щоб зберегти зміни.",

@@ -8,7 +8,6 @@ import type {
 import { useHotkeys, useKeyHold } from '@tanstack/react-hotkeys'
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { useReactFlow } from 'reactflow'
-import { collaborationManager } from '../collaboration/core/collaboration-manager'
 import { useEdgesInteractions } from '../hooks/use-edges-interactions'
 import { useNodesInteractions } from '../hooks/use-nodes-interactions'
 import { useNodesSyncDraft } from '../hooks/use-nodes-sync-draft'
@@ -244,9 +243,6 @@ export const useWorkflowHotkeys = (
       },
       { allowRepeat: true },
     ),
-    ...bind('workflow.download-import-log', () => {
-      collaborationManager.downloadGraphImportLog()
-    }),
   ]
 
   // Listen after React's delegated child handlers, then claim only events from this canvas.

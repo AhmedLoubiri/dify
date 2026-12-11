@@ -5,7 +5,6 @@ from datetime import timedelta
 
 from celery import shared_task
 
-from configs import dify_config
 from core.db.session_factory import session_factory
 from libs.datetime_utils import naive_utc_now
 from repositories.workflow.crdt_repository import SQLAlchemyWorkflowCrdtRepository
@@ -16,13 +15,10 @@ logger = logging.getLogger(__name__)
 
 @shared_task(queue="retention")
 def flush_stale_workflow_crdt_updates() -> None:
-    """Project active apps with WAL older than five seconds when v2 is enabled.
+    """Project active apps with WAL older than five seconds.
 
     Each app commits independently. Transaction failures leave that app's WAL for the next sweep.
     """
-    if not dify_config.WORKFLOW_COLLABORATION_V2_ENABLED:
-        return
-
     sessions = session_factory.get_session_maker()
     with sessions() as session:
         apps = SQLAlchemyWorkflowCrdtRepository(session).stale_app_ids(before=naive_utc_now() - timedelta(seconds=5))

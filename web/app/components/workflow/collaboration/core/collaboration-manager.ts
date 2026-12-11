@@ -1239,14 +1239,6 @@ export class CollaborationManager {
     })
   }
 
-  emitHistoryAction(action: 'undo' | 'redo' | 'jump'): void {
-    this.sendCollaborationEvent({
-      type: 'workflow_history_action',
-      data: { action },
-      timestamp: Date.now(),
-    })
-  }
-
   getUndoRedoState = (): HistoryState => this.historyState
 
   onUndoRedoStateChange = (callback: (state: UndoRedoState) => void): (() => void) => {
@@ -1262,12 +1254,6 @@ export class CollaborationManager {
       this.historyState = { appId, canUndo, canRedo }
 
     this.historyEvents.emit('undoRedoStateChange', { canUndo, canRedo })
-  }
-
-  onHistoryAction(
-    callback: (payload: { action: 'undo' | 'redo' | 'jump'; userId?: string }) => void,
-  ): () => void {
-    return this.eventEmitter.on('historyAction', callback)
   }
 
   emitRestoreIntent(data: RestoreIntentData): void {
@@ -1497,26 +1483,6 @@ export class CollaborationManager {
       }
       return { ...node, data }
     })
-  }
-
-  downloadGraphImportLog(): void {
-    if (!this.currentAppId || isAccessFailure(this.joinFailure)) return
-
-    const payload = {
-      appId: this.currentAppId,
-      epoch: this.epoch,
-      lastAckedSeq: this.provider?.getLastAckedSeq(),
-      lastSavedSeq: this.lastSavedSeq,
-      connected: this.isConnected(),
-      canvasSyncMode: this.getCanvasSyncMode(),
-    }
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'workflow-graph-sync.json'
-    link.click()
-    URL.revokeObjectURL(url)
   }
 
   private preserveBootstrapAgentProjection(sync: GraphSync): void {
@@ -1798,10 +1764,6 @@ export class CollaborationManager {
       } else if (update.type === 'workflow_restore_complete') {
         const data = update.data as RestoreCompleteData
         this.eventEmitter.emit('restoreComplete', data)
-      } else if (update.type === 'workflow_history_action') {
-        const data = update.data as { action?: 'undo' | 'redo' | 'jump' } | undefined
-        if (data?.action)
-          this.eventEmitter.emit('historyAction', { action: data.action, userId: update.userId })
       }
     })
 

@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "捨棄修改並同步",
   "collaboration.epochConflictExport": "匯出 DSL 備份並同步",
   "collaboration.epochConflictTitle": "雲端工作流程已更新",
-  "collaboration.historyAction.generic": "協作者執行了復原/重做操作",
   "collaboration.joinDenied": "無法加入協作。請檢查存取權限和工作區方案，然後重新開啟編輯器。",
   "collaboration.joinUnavailable": "無法連線至協作編輯，此畫布上的變更可能尚未儲存。",
   "collaboration.localPersistenceUnavailable": "本機儲存空間無法使用。請保持此分頁開啟以保留修改。",

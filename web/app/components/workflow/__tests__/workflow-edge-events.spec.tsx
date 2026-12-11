@@ -88,7 +88,6 @@ const nodes = [
 type Manager = typeof collaborationManager
 const events = {
   graph: new Set<Parameters<Manager['onGraphImport']>[0]>(),
-  history: new Set<Parameters<Manager['onHistoryAction']>[0]>(),
   restore: new Set<Parameters<Manager['onRestoreIntent']>[0]>(),
 }
 
@@ -98,12 +97,6 @@ beforeEach(() => {
     events.graph.add(handler)
     return () => {
       events.graph.delete(handler)
-    }
-  })
-  vi.spyOn(collaborationManager, 'onHistoryAction').mockImplementation((handler) => {
-    events.history.add(handler)
-    return () => {
-      events.history.delete(handler)
     }
   })
   vi.spyOn(collaborationManager, 'onRestoreIntent').mockImplementation((handler) => {
@@ -342,11 +335,9 @@ it('applies imported collaboration graphs and announces remote history actions',
         ],
         edges: [],
       })
-    for (const handler of events.history) handler({ action: 'undo' })
   })
   expect(screen.getByText('Remote graph')).toBeInTheDocument()
   expect(screen.queryByText('Transform documents')).not.toBeInTheDocument()
-  expect(toast.info).toHaveBeenCalledExactlyOnceWith('workflow.collaboration.historyAction.generic')
 })
 
 it('announces who is restoring the remote workflow version', () => {

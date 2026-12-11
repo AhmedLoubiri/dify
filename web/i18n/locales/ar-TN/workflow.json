@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "تجاهل التعديلات والمزامنة",
   "collaboration.epochConflictExport": "تصدير نسخة DSL والمزامنة",
   "collaboration.epochConflictTitle": "تم تحديث سير العمل في السحابة",
-  "collaboration.historyAction.generic": "قام متعاون بعملية تراجع/إعادة",
   "collaboration.joinDenied": "تعذّر الانضمام إلى التعاون. تحقّق من صلاحية الوصول وخطة مساحة العمل، ثم أعد فتح المحرّر.",
   "collaboration.joinUnavailable": "تعذر الاتصال بالتحرير التعاوني. قد لا تُحفظ التغييرات في هذه اللوحة.",
   "collaboration.localPersistenceUnavailable": "التخزين المحلي غير متاح. أبقِ علامة التبويب هذه مفتوحة للحفاظ على تعديلاتك.",

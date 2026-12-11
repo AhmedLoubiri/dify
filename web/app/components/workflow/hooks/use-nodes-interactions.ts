@@ -23,7 +23,6 @@ import { isChatflowAtom } from '@/app/components/workflow/editor-resource/state'
 import { toast } from '@/app/notifications'
 import { isExternalAgentWorkflowPreviewData } from '@/features/agent-v2/external-agent/workflow-preview/types'
 import { consoleQuery } from '@/service/console'
-import { collaborationManager } from '../collaboration/core/collaboration-manager'
 import {
   CUSTOM_EDGE,
   ITERATION_PADDING,
@@ -2323,7 +2322,6 @@ export const useNodesInteractions = () => {
 
       if (isCollaborative) {
         handleSyncWorkflowDraft()
-        collaborationManager.emitHistoryAction(action)
       } else {
         const { nodes, edges } = workflowHistoryStore.getState()
         if (!nodes.length && !edges.length) return

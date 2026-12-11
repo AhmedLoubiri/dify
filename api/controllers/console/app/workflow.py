@@ -157,15 +157,9 @@ class SyncDraftWorkflowPayload(BaseModel):
 
     @model_validator(mode="after")
     def validate_write_shape(self) -> Self:
-        """Allow a standalone variable patch in v2 and require the full shape for graph saves."""
+        """Allow a standalone variable patch and require the full shape for graph saves."""
         if self.graph is None:
-            if (
-                not dify_config.WORKFLOW_COLLABORATION_V2_ENABLED
-                or self.environment_variable_patch is None
-                or self.force
-                or self.features
-                or self.conversation_variables
-            ):
+            if self.environment_variable_patch is None or self.force or self.features or self.conversation_variables:
                 raise ValueError("A graph is required for a workflow save.")
         elif "features" not in self.model_fields_set:
             raise ValueError("Features are required for a workflow graph save.")
@@ -505,11 +499,7 @@ class DraftWorkflowApi(Resource):
         if not workflow:
             raise DraftWorkflowNotExist()
 
-        checkpoint = (
-            initialize_draft_crdt(session, app_id=app_model.id, tenant_id=app_model.tenant_id)
-            if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED
-            else None
-        )
+        checkpoint = initialize_draft_crdt(session, app_id=app_model.id, tenant_id=app_model.tenant_id)
         from services.agent.workflow_publish_service import WorkflowAgentPublishService
 
         # Return workflow with response-only Agent node job projection so the
@@ -563,12 +553,7 @@ class DraftWorkflowApi(Resource):
 
         graph = args_model.graph
         empty_graph = graph is not None and graph.get("nodes") == [] and graph.get("edges") == []
-        if (
-            dify_config.WORKFLOW_COLLABORATION_V2_ENABLED
-            and args_model.is_collaborative
-            and graph is not None
-            and not (args_model.force and empty_graph)
-        ):
+        if args_model.is_collaborative and graph is not None and not (args_model.force and empty_graph):
             raise CollaborationClientUpgradeRequired()
         if empty_graph and not args_model.force:
             raise InvalidArgumentError(description="Saving an empty workflow requires force=true.")

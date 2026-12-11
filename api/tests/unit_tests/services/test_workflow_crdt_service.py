@@ -64,7 +64,7 @@ def room_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[tuple[str, dict[str, object], str]]:
     """Enable collaboration with real webhook persistence and a captured socket transport."""
-    config_overrides(WORKFLOW_COLLABORATION_V2_ENABLED=True, DEPLOYMENT_EDITION=DeploymentEdition.COMMUNITY)
+    config_overrides(DEPLOYMENT_EDITION=DeploymentEdition.COMMUNITY)
     webhooks = SQLAlchemyAppTriggerRepository(session_factory=sqlite_session_factory)
     services = _Services(_Triggers(WebhookBindingService(sync_bindings=webhooks.sync_draft_webhooks)))
     monkeypatch.setattr(sync_webhook_when_app_created, "application_services", lambda: services)
@@ -333,15 +333,11 @@ def test_webhook_debug_reads_latest_wal_and_production_reads_the_publication(
     assert [name for name, _, _ in room_events] == ["draft_saved"]
 
 
-@pytest.mark.parametrize("enabled", [False, True])
 def test_whole_graph_sync_and_restore_replace_collaboration_epochs(
     sqlite_session_factory: sessionmaker[Session],
     room_events: list[tuple[str, dict[str, object], str]],
-    config_overrides: Callable[..., None],
-    enabled: bool,
 ) -> None:
-    """A prior collaboration epoch is fenced on external replacements even during flag rollback."""
-    config_overrides(WORKFLOW_COLLABORATION_V2_ENABLED=enabled)
+    """A prior collaboration epoch is fenced on external replacements."""
     fixture = seed_crdt_workflow(sqlite_session_factory)
     service = WorkflowService(fixture.sessions)
     initial = fixture.checkpoint()

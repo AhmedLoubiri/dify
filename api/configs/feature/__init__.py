@@ -675,7 +675,7 @@ class HttpConfig(BaseSettings):
     WEBSOCKET_MAX_HTTP_BUFFER_SIZE: PositiveInt = Field(
         description=(
             "Maximum Socket.IO / Engine.IO HTTP buffer size in bytes. "
-            "Large workflow collaboration payloads (sync_request graph snapshots) "
+            "Large workflow collaboration payloads (Loro graph snapshots) "
             "exceed the Engine.IO default of 1 MiB and get rejected, which "
             "disconnects the editor WebSocket. Default is 10 MiB."
         ),
@@ -1831,9 +1831,6 @@ class CollaborationConfig(BaseSettings):
         default=True,
     )
 
-    WORKFLOW_COLLABORATION_V2_ENABLED: bool = Field(
-        default=True, description="Use the server-authoritative workflow collaboration protocol."
-    )
     WORKFLOW_COLLABORATION_CRDT_MAX_UPDATE_BYTES: PositiveInt = 1_048_576
     WORKFLOW_COLLABORATION_CRDT_FLUSH_DEBOUNCE_SECONDS: PositiveFloat = 1.5
     WORKFLOW_COLLABORATION_CRDT_FLUSH_BATCH_THRESHOLD: PositiveInt = 50

@@ -1,6 +1,5 @@
 import { LoroMap } from 'loro-crdt'
 import { WorkflowVersion } from '@/app/components/workflow/types'
-import { captureDownloads } from '@/test/download'
 import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
 import { selectCanvasSyncMode } from '../canvas-sync-mode'
 import {
@@ -155,25 +154,6 @@ it('discards a queued projection on disconnect', async () => {
   manager.disconnect(connectionId)
   await vi.runAllTimersAsync()
   expect(state.getNodes()).toMatchObject([draft])
-})
-
-it('downloads synchronization metadata without serializing the canvas', async () => {
-  const { manager, receive } = await createSession({ nodes: [createNode('private-node')] })
-  const downloads = captureDownloads()
-  manager.downloadGraphImportLog()
-  expect(downloads[0]?.filename).toBe('workflow-graph-sync.json')
-  expect(JSON.parse(await downloads[0]!.blob.text())).toEqual({
-    appId: 'app-1',
-    epoch: 1,
-    lastAckedSeq: 0,
-    lastSavedSeq: -1,
-    connected: true,
-    canvasSyncMode: 'live-edit',
-  })
-
-  receive('access_revoked', { workflow_id: 'app-1' })
-  manager.downloadGraphImportLog()
-  expect(downloads).toHaveLength(1)
 })
 
 it('moves a remote client between panels and removes it when the panel closes', async () => {

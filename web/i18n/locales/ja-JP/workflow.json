@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "変更を破棄して同期",
   "collaboration.epochConflictExport": "DSL バックアップをエクスポートして同期",
   "collaboration.epochConflictTitle": "クラウド上のワークフローが更新されました",
-  "collaboration.historyAction.generic": "共同編集者が元に戻す/やり直しを実行しました",
   "collaboration.joinDenied": "共同編集に参加できません。アクセス権とワークスペースのプランを確認し、エディターを開き直してください。",
   "collaboration.joinUnavailable": "共同編集に接続できません。このキャンバスの変更は保存されていない可能性があります。",
   "collaboration.localPersistenceUnavailable": "ローカルストレージを利用できません。変更を保持するには、このタブを開いたままにしてください。",

@@ -574,7 +574,6 @@ def test_v2_get_draft_returns_projected_graph_and_version_vector(
     sqlite_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The draft response's graph and Loro cursor describe the same committed state."""
-    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=True)
     monkeypatch.setattr(sio, "emit", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(workflow_module, "WorkflowService", lambda: WorkflowService(sqlite_session_factory))
     fixture = seed_crdt_workflow(sqlite_session_factory)
@@ -596,7 +595,6 @@ def test_v2_draft_post_fences_legacy_autosave_and_allows_explicit_clear_and_vari
     app: Flask, sqlite_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unrefreshed tab cannot replace the graph, while an explicit clear rotates the epoch."""
-    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=True)
     monkeypatch.setattr(sio, "emit", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(workflow_module, "WorkflowService", lambda: WorkflowService(sqlite_session_factory))
     fixture = seed_crdt_workflow(sqlite_session_factory)

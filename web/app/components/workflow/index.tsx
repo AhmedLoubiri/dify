@@ -252,12 +252,6 @@ export const Workflow = memo(
     }, [isCollaborationEnabled, setEdges, setNodes])
 
     useEffect(() => {
-      return collaborationManager.onHistoryAction(() => {
-        toast.info(t(($) => $['collaboration.historyAction.generic'], { ns: 'workflow' }))
-      })
-    }, [t])
-
-    useEffect(() => {
       return collaborationManager.onRestoreIntent((data) => {
         toast.info(
           t(($) => $['versionHistory.action.restoreInProgress'], {

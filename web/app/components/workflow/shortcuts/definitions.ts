@@ -108,11 +108,6 @@ export const WORKFLOW_CANVAS_SHORTCUTS = {
     name: 'Zoom in',
     description: 'Zoom into the workflow canvas',
   },
-  'workflow.download-import-log': {
-    hotkeys: ['Mod+Shift+L'],
-    name: 'Download import log',
-    description: 'Download the workflow graph import log',
-  },
   'workflow.dim-other-nodes': {
     holdKey: 'Shift',
     name: 'Dim other nodes',

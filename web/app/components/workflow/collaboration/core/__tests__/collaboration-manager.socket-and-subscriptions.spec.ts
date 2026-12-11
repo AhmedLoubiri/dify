@@ -276,15 +276,6 @@ it.each([
   },
 )
 
-it('ignores history notifications without an action', async () => {
-  const { manager, update } = await createSession()
-  const history = vi.fn()
-  manager.onHistoryAction(history)
-  update('workflow_history_action', { action: 'undo' })
-  update('workflow_history_action', {})
-  expect(history).toHaveBeenCalledExactlyOnceWith({ action: 'undo', userId: 'user-1' })
-})
-
 it('removes offline cursors and panel viewers while retaining another tab of the same user', async () => {
   const { manager, receive, update } = await createSession()
   const cursors = vi.fn()

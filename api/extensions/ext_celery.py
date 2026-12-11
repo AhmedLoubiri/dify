@@ -295,13 +295,13 @@ def init_app(app: DifyApp) -> Celery:
     day = dify_config.CELERY_BEAT_SCHEDULER_TIME
 
     # if you add a new task, please add the switch to CeleryScheduleTasksConfig
-    beat_schedule: dict[str, CeleryBeatScheduleEntry] = {}
-    if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED:
-        beat_schedule["workflow-crdt-flush"] = {
+    beat_schedule: dict[str, CeleryBeatScheduleEntry] = {
+        "workflow-crdt-flush": {
             "task": "tasks.workflow_crdt_flush_task.flush_stale_workflow_crdt_updates",
             "schedule": timedelta(seconds=30),
             "options": {"expires": 30},
-        }
+        },
+    }
     if dify_config.ENABLE_LOG_EXPORT_QUEUE_RECOVERY_TASK:
         beat_schedule["log-export-queue-recovery"] = {
             "task": "tasks.log_export_tasks.recover_log_export_queues",

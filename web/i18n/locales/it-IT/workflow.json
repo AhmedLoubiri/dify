@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Scarta le modifiche e sincronizza",
   "collaboration.epochConflictExport": "Esporta il backup DSL e sincronizza",
   "collaboration.epochConflictTitle": "Il flusso di lavoro è stato aggiornato nel cloud",
-  "collaboration.historyAction.generic": "Un collaboratore ha eseguito annulla/ripristina",
   "collaboration.joinDenied": "Impossibile partecipare alla collaborazione. Controlla i permessi di accesso e il piano dell’area di lavoro, quindi riapri l’editor.",
   "collaboration.joinUnavailable": "Impossibile connettersi alla collaborazione. Le modifiche a questa area di lavoro potrebbero non essere salvate.",
   "collaboration.localPersistenceUnavailable": "L’archiviazione locale non è disponibile. Tieni aperta questa scheda per conservare le modifiche.",

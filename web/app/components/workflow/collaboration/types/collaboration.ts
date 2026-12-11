@@ -58,7 +58,6 @@ type CollaborationEventType =
   | 'app_publish_update'
   | 'workflow_restore_intent'
   | 'workflow_restore_complete'
-  | 'workflow_history_action'
 
 export type CollaborationUpdate = {
   type: CollaborationEventType

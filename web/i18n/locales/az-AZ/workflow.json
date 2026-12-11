@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Dəyişiklikləri ləğv et və sinxronlaşdır",
   "collaboration.epochConflictExport": "DSL nüsxəsini ixrac et və sinxronlaşdır",
   "collaboration.epochConflictTitle": "İş axını buludda yenilənib",
-  "collaboration.historyAction.generic": "Əməkdaş əməliyyatı geri qaytardı və ya yenidən tətbiq etdi",
   "collaboration.joinDenied": "Birgə redaktəyə qoşulmaq mümkün olmadı. Giriş icazənizi və iş sahəsinin planını yoxlayın, sonra redaktoru yenidən açın.",
   "collaboration.joinUnavailable": "Birgə redaktəyə qoşulmaq olmadı. Bu lövhədəki dəyişikliklər saxlanmamış ola bilər.",
   "collaboration.localPersistenceUnavailable": "Yerli yaddaş əlçatan deyil. Dəyişiklikləri qorumaq üçün bu tabı açıq saxlayın.",

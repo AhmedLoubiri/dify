@@ -28,12 +28,9 @@ _EVENT_TYPES = frozenset(
     {
         "mouse_move",
         "vars_and_features_update",
-        "sync_request",
         "workflow_update",
         "comments_update",
         "node_panel_presence",
-        "graph_view_state",
-        "graph_resync_request",
     }
 )
 _SIZE_RANGES = ("1", "2-5", "6-10", "11-20", "21+")

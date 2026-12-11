@@ -33,7 +33,6 @@ from services.external_agents.io_contracts import JsonObject
 from services.external_agents.workflow_portability import reference_value
 from services.workflow_crdt_service import build_crdt_store, initialize_draft_crdt
 from services.workflow_crdt_store import export_graph_from_loro_doc
-from tests.helpers.unit.config_override import apply_config_overrides
 from tests.helpers.unit.services.workflow_crdt_fixtures import load_loro_doc, node_edit
 
 type BindingDomain = tuple[sessionmaker[Session], RequestContext, str, str, str, str]
@@ -394,7 +393,6 @@ def test_rebind_resets_the_checkpoint_from_the_materialized_external_binding(
 ) -> None:
     """A rebind commits its trusted binding epoch and retires the previous canvas WAL."""
     sessions, context, app_id, workflow_id, _agent_a, agent_b = domain
-    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=True)
     tenant_id = context.active_workspace_id
     with sessions.begin() as session:
         draft = stored(session, Workflow, workflow_id)

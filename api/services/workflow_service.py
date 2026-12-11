@@ -276,7 +276,7 @@ class WorkflowService:
             )
             .limit(1)
         )
-        if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED and app_model.mode in WORKFLOW_COLLABORATION_APP_MODES:
+        if app_model.mode in WORKFLOW_COLLABORATION_APP_MODES:
             if project_pending:
                 ensure_draft_projected(app_model.id, tenant_id=app_model.tenant_id, session=session)
             stmt = stmt.execution_options(populate_existing=True)

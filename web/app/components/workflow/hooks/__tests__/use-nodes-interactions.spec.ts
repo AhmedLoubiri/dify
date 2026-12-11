@@ -161,6 +161,8 @@ it('schedules a draft save of the projected collaborative graph after undo and r
     await collaboration.createSession({
       manager: collaborationManager,
       appId: 'app-1',
+      nodes: [first, second],
+      edges: [edge],
       reactFlowStore: {
         getState: () => ({ ...canvas.getState(), getEdges: () => canvas.getState().edges }),
       },

@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "ทิ้งการแก้ไขและซิงค์",
   "collaboration.epochConflictExport": "ส่งออกข้อมูลสำรอง DSL และซิงค์",
   "collaboration.epochConflictTitle": "อัปเดตเวิร์กโฟลว์บนคลาวด์แล้ว",
-  "collaboration.historyAction.generic": "ผู้ร่วมงานได้ทำการยกเลิก/ทำซ้ำ",
   "collaboration.joinDenied": "ไม่สามารถเข้าร่วมการแก้ไขร่วมกันได้ โปรดตรวจสอบสิทธิ์การเข้าถึงและแพ็กเกจพื้นที่ทำงาน แล้วเปิดตัวแก้ไขอีกครั้ง",
   "collaboration.joinUnavailable": "ไม่สามารถเชื่อมต่อการทำงานร่วมกันได้ การเปลี่ยนแปลงบนพื้นที่นี้อาจยังไม่ได้รับการบันทึก",
   "collaboration.localPersistenceUnavailable": "ไม่สามารถใช้พื้นที่จัดเก็บในเครื่องได้ โปรดเปิดแท็บนี้ไว้เพื่อเก็บการแก้ไข",

@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Отменить изменения и синхронизировать",
   "collaboration.epochConflictExport": "Экспортировать копию DSL и синхронизировать",
   "collaboration.epochConflictTitle": "Рабочий процесс обновлён в облаке",
-  "collaboration.historyAction.generic": "Участник выполнил отмену/повтор",
   "collaboration.joinDenied": "Не удалось присоединиться к совместному редактированию. Проверьте права доступа и тариф рабочего пространства, затем откройте редактор снова.",
   "collaboration.joinUnavailable": "Не удалось подключиться к совместной работе. Изменения на этом холсте могут быть не сохранены.",
   "collaboration.localPersistenceUnavailable": "Локальное хранилище недоступно. Оставьте вкладку открытой, чтобы сохранить изменения.",

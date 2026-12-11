@@ -53,7 +53,6 @@ from tests.helpers.unit.agent_model_factories import (
     make_test_agent_snapshot,
     make_test_agent_workflow,
 )
-from tests.helpers.unit.config_override import apply_config_overrides
 from tests.helpers.unit.model_factories import make_dataset
 from tests.helpers.unit.services.workflow_crdt_fixtures import canvas_node, node_edit, seed_crdt_workflow
 
@@ -332,7 +331,6 @@ def test_composer_graph_edit_commits_a_new_collaboration_epoch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The committed session policy and CRDT reset are visible together to collaborators."""
-    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=True)
     fixture = seed_crdt_workflow(
         sqlite_session_factory,
         graph={

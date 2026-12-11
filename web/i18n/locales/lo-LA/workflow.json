@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "ຖິ້ມການແກ້ໄຂແລະຊິງຄ໌",
   "collaboration.epochConflictExport": "ສົ່ງອອກໄຟລ໌ສຳຮອງ DSL ແລະຊິງຄ໌",
   "collaboration.epochConflictTitle": "ຂັ້ນຕອນວຽກຖືກອັບເດດໃນຄລາວແລ້ວ",
-  "collaboration.historyAction.generic": "ຜູ້ຮ່ວມງານໄດ້ເຮັດການ Undo/Redo",
   "collaboration.joinDenied": "ບໍ່ສາມາດເຂົ້າຮ່ວມການແກ້ໄຂຮ່ວມກັນໄດ້. ກວດສອບສິດເຂົ້າເຖິງ ແລະ ແພັກເກັດຂອງພື້ນທີ່ເຮັດວຽກ ແລ້ວເປີດໂຕແກ້ໄຂອີກຄັ້ງ.",
   "collaboration.joinUnavailable": "ບໍ່ສາມາດເຊື່ອມຕໍ່ການແກ້ໄຂຮ່ວມກັນໄດ້. ການປ່ຽນແປງໃນກະດານນີ້ອາດຍັງບໍ່ຖືກບັນທຶກ.",
   "collaboration.localPersistenceUnavailable": "ບ່ອນເກັບຂໍ້ມູນໃນເຄື່ອງໃຊ້ບໍ່ໄດ້. ເປີດແຖບນີ້ໄວ້ເພື່ອເກັບການແກ້ໄຂ.",

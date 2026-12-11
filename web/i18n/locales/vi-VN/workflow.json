@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Bỏ thay đổi và đồng bộ",
   "collaboration.epochConflictExport": "Xuất bản sao lưu DSL và đồng bộ",
   "collaboration.epochConflictTitle": "Quy trình đã được cập nhật trên đám mây",
-  "collaboration.historyAction.generic": "Một cộng tác viên đã thực hiện hoàn tác/làm lại",
   "collaboration.joinDenied": "Không thể tham gia chỉnh sửa cộng tác. Hãy kiểm tra quyền truy cập và gói của không gian làm việc, sau đó mở lại trình chỉnh sửa.",
   "collaboration.joinUnavailable": "Không thể kết nối cộng tác. Các thay đổi trên bảng này có thể chưa được lưu.",
   "collaboration.localPersistenceUnavailable": "Bộ nhớ cục bộ không khả dụng. Hãy giữ thẻ này mở để giữ lại các thay đổi.",

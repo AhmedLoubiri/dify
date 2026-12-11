@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Descartar alterações e sincronizar",
   "collaboration.epochConflictExport": "Exportar backup DSL e sincronizar",
   "collaboration.epochConflictTitle": "O fluxo de trabalho foi atualizado na nuvem",
-  "collaboration.historyAction.generic": "Um colaborador realizou desfazer/refazer",
   "collaboration.joinDenied": "Não foi possível entrar na colaboração. Verifique seu acesso e o plano do espaço de trabalho e abra o editor novamente.",
   "collaboration.joinUnavailable": "Não foi possível conectar à colaboração. As alterações nesta área podem não ter sido salvas.",
   "collaboration.localPersistenceUnavailable": "O armazenamento local está indisponível. Mantenha esta aba aberta para preservar suas alterações.",

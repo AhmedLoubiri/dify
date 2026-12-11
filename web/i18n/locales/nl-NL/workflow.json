@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Wijzigingen verwerpen en synchroniseren",
   "collaboration.epochConflictExport": "DSL-back-up exporteren en synchroniseren",
   "collaboration.epochConflictTitle": "De workflow is bijgewerkt in de cloud",
-  "collaboration.historyAction.generic": "Een medewerker heeft een ongedaan maken/opnieuw uitvoeren-actie uitgevoerd",
   "collaboration.joinDenied": "Deelname aan de samenwerking is niet gelukt. Controleer je toegangsrechten en het abonnement van de werkruimte en open de editor opnieuw.",
   "collaboration.joinUnavailable": "Kan geen verbinding maken voor samenwerking. Wijzigingen op dit canvas zijn mogelijk niet opgeslagen.",
   "collaboration.localPersistenceUnavailable": "Lokale opslag is niet beschikbaar. Houd dit tabblad open om je wijzigingen te behouden.",

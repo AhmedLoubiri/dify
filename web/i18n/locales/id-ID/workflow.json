@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Buang perubahan dan sinkronkan",
   "collaboration.epochConflictExport": "Ekspor cadangan DSL dan sinkronkan",
   "collaboration.epochConflictTitle": "Alur kerja telah diperbarui di cloud",
-  "collaboration.historyAction.generic": "Seorang kolaborator melakukan urungkan/ulang",
   "collaboration.joinDenied": "Tidak dapat bergabung dalam kolaborasi. Periksa akses dan paket ruang kerja Anda, lalu buka kembali editor.",
   "collaboration.joinUnavailable": "Tidak dapat terhubung ke kolaborasi. Perubahan pada kanvas ini mungkin belum disimpan.",
   "collaboration.localPersistenceUnavailable": "Penyimpanan lokal tidak tersedia. Biarkan tab ini tetap terbuka untuk mempertahankan perubahan.",

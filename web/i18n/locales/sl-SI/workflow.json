@@ -114,7 +114,6 @@
   "collaboration.epochConflictDiscard": "Zavrzi spremembe in sinhroniziraj",
   "collaboration.epochConflictExport": "Izvozi varnostno kopijo DSL in sinhroniziraj",
   "collaboration.epochConflictTitle": "Potek dela je bil posodobljen v oblaku",
-  "collaboration.historyAction.generic": "Sodelavec je izvedel razveljavitev/ponovitev",
   "collaboration.joinDenied": "Pridružitev sodelovanju ni uspela. Preverite dostop in paket delovnega prostora ter znova odprite urejevalnik.",
   "collaboration.joinUnavailable": "Povezava za sodelovanje ni uspela. Spremembe na tem platnu morda niso shranjene.",
   "collaboration.localPersistenceUnavailable": "Lokalna shramba ni na voljo. Pustite ta zavihek odprt, da ohranite spremembe.",

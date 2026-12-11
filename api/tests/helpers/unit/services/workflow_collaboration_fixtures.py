@@ -1,14 +1,9 @@
 """Stateful Redis command transport for collaboration service tests."""
 
-import json
 from collections.abc import Sequence
-from hashlib import sha1
-
-from redis.lock import Lock
 
 from repositories.workflow_collaboration_repository import (
     _REFRESH_EPOCH_LUA,
-    _UPDATE_SESSION_GRAPH_ACTIVE_LUA,
     WorkflowCollaborationRepository,
     WorkflowSessionInfo,
 )
@@ -28,37 +23,14 @@ class RedisState:
 
     def execute(self, command: str, *args: object, **_kwargs: object) -> object:
         if command == "EVAL":
-            if args[0] == _REFRESH_EPOCH_LUA:
-                _, numkeys, epoch_key, epoch, ttl = args
-                assert numkeys == 1
-                key = self._bytes(epoch_key)
-                if int(self.values.get(key, b"0")) <= int(str(epoch)):
-                    self.values[key] = self._bytes(epoch)
-                    self.expirations[key] = int(str(ttl))
-                return None
-            script, numkeys, workflow_key, sid, active, sequence = args
-            assert script == _UPDATE_SESSION_GRAPH_ACTIVE_LUA
+            script, numkeys, epoch_key, epoch, ttl = args
+            assert script == _REFRESH_EPOCH_LUA
             assert numkeys == 1
-            fields = self.hashes.get(self._bytes(workflow_key), {})
-            raw = fields.get(self._bytes(sid))
-            if raw is None:
-                return 0
-            data = json.loads(raw)
-            incoming = int(str(sequence))
-            if incoming <= data.get("graph_active_sequence", -1):
-                return 0
-            data.update(graph_active=active == "1", graph_active_sequence=incoming)
-            fields[self._bytes(sid)] = json.dumps(data).encode()
-            return 1
-        if command == "EVALSHA":
-            script_hash, numkeys, lock_key, token = args
-            assert script_hash == sha1(Lock.LUA_RELEASE_SCRIPT.encode()).hexdigest()
-            assert numkeys == 1
-            key = self._bytes(lock_key)
-            if self.values.get(key) != self._bytes(token):
-                return 0
-            del self.values[key]
-            return 1
+            key = self._bytes(epoch_key)
+            if int(self.values.get(key, b"0")) <= int(str(epoch)):
+                self.values[key] = self._bytes(epoch)
+                self.expirations[key] = int(str(ttl))
+            return None
         key = self._bytes(args[0])
         match command:
             case "GET":
@@ -114,12 +86,20 @@ def seed_session(
     sid: str,
     *,
     user_id: str = "u-1",
+    tenant_id: str = "t-1",
 ) -> None:
     repository.set_session_info(
-        "wf-1", {"sid": sid, "user_id": user_id, "username": user_id, "avatar": None, "connected_at": 1}
+        "wf-1",
+        {"sid": sid, "user_id": user_id, "username": user_id, "avatar": None, "connected_at": 1},
+        tenant_id=tenant_id,
     )
 
 
-def seed_sessions(repository: WorkflowCollaborationRepository, sessions: Sequence[WorkflowSessionInfo]) -> None:
+def seed_sessions(
+    repository: WorkflowCollaborationRepository,
+    sessions: Sequence[WorkflowSessionInfo],
+    *,
+    tenant_id: str = "t-1",
+) -> None:
     for session in sessions:
-        repository.set_session_info("wf-1", session)
+        repository.set_session_info("wf-1", session, tenant_id=tenant_id)
