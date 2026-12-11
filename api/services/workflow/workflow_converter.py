@@ -31,6 +31,7 @@ from models.workflow import Workflow, WorkflowType
 from repositories.file.upload_file_repository import lock_and_validate_owned_upload_files_in_session
 from repositories.workflow.upload_file_references import lock_new_workflow_upload_file_references
 from services.file_reference_parser import trusted_upload_file_ids
+from services.workflow_crdt_service import publish_graph_reset, reset_draft_crdt
 
 
 class _NodeType(TypedDict):
@@ -121,7 +122,9 @@ class WorkflowConverter:
         session.flush()
 
         workflow.app_id = new_app.id
+        graph_reset = reset_draft_crdt(session, workflow)
         session.commit()
+        publish_graph_reset(graph_reset)
 
         app_was_created.send(new_app, account=account, session=session)
         session.commit()

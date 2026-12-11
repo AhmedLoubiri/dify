@@ -1,9 +1,12 @@
 """Exercise collaboration metrics through Socket.IO's real lifecycle dispatch."""
 
+import base64
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import gevent
 import pytest
 import socketio
 from engineio.socket import Socket
@@ -11,15 +14,36 @@ from flask import Flask
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import Gauge, Histogram, InMemoryMetricReader, Metric, Sum
 from socketio.packet import ACK, CONNECT_ERROR, Packet
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 from werkzeug.test import EnvironBuilder
 
 from controllers.console.socketio import workflow
+from enums import DeploymentEdition
+from events.app_event import app_draft_workflow_was_synced
 from extensions.ext_redis import RedisClientWrapper
 from extensions.otel import workflow_collaboration
 from extensions.otel.workflow_collaboration import WorkflowCollaborationMetrics
+from models.account import Account, TenantAccountJoin, TenantAccountRole
+from models.workflow import WorkflowCrdtUpdate
+from repositories import workflow_collaboration_repository
+from repositories.workflow.crdt_repository import SQLAlchemyWorkflowCrdtRepository
 from services.errors.billing import BillingUpstreamUnavailableError
-from services.workflow_collaboration_service import WorkflowCollaborationNotEntitledError, WorkflowPageResume
+from services.workflow_collaboration_service import (
+    WorkflowCollaborationNotEntitledError,
+    WorkflowCollaborationService,
+    WorkflowPageResume,
+)
+from services.workflow_crdt_service import build_crdt_store
+from services.workflow_crdt_store import export_graph_from_loro_doc
+from tests.helpers.unit.services.workflow_collaboration_fixtures import RedisState
+from tests.helpers.unit.services.workflow_crdt_fixtures import (
+    CrdtWorkflow,
+    load_loro_doc,
+    node_edit,
+    seed_crdt_workflow,
+    stored_draft,
+)
 
 PAGE_ID = "97b8e908-8f47-4ad8-95d9-f8ebe3da8218"
 
@@ -275,3 +299,235 @@ def test_disconnect_type_error_is_not_retried(
     assert calls == [sid]
     if otel_enabled:
         _assert_single_event(_read_metrics(reader), "disconnect", "error")
+
+
+@dataclass(frozen=True)
+class _RoomEvent:
+    name: str
+    payload: dict[str, object]
+    room: str
+    skip_sid: str | None
+
+
+@dataclass(frozen=True)
+class _LeaderlessRoom:
+    fixture: CrdtWorkflow
+    server: socketio.Server
+    redis_state: RedisState
+    events: list[_RoomEvent]
+
+    def socket(self, account: Account) -> str:
+        """Attach an authenticated socket to the real Socket.IO session manager."""
+        eio_sid = uuid4().hex
+        self.server.eio.sockets[eio_sid] = Socket(self.server.eio, eio_sid)
+        sid = self.server.manager.connect(eio_sid, "/")
+        assert isinstance(sid, str)
+        workflow.collaboration_service.save_socket_identity(sid, account)
+        return sid
+
+    def join(self, sid: str, **cursor: object) -> object:
+        """Send a protocol v2 handshake through the registered route."""
+        return self.server.handlers["/"]["user_connect"](
+            sid, {"workflow_id": self.fixture.app.id, "protocol_version": 2, **cursor}
+        )
+
+    def graph_event(self, sid: str, *, epoch: int, delta: bytes | str) -> object:
+        """Send an incremental graph packet through the registered route."""
+        return self.server.handlers["/"]["graph_event"](sid, {"epoch": epoch, "delta": delta})
+
+    def sync_for(self, sid: str) -> dict[str, object]:
+        """Return the most recent handshake payload sent to this socket."""
+        return next(item.payload for item in reversed(self.events) if item.name == "graph_sync" and item.room == sid)
+
+
+@pytest.fixture
+def leaderless_room(
+    collaboration_server: tuple[socketio.Server, WorkflowCollaborationMetrics, InMemoryMetricReader],
+    redis_transport: tuple[RedisClientWrapper, MagicMock],
+    sqlite_session_factory: sessionmaker[Session],
+    config_overrides: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[_LeaderlessRoom]:
+    """Run real session admission, Redis commands and CRDT storage with a local socket transport."""
+    config_overrides(
+        WORKFLOW_COLLABORATION_V2_ENABLED=True,
+        ENABLE_COLLABORATION_MODE=True,
+        DEPLOYMENT_EDITION=DeploymentEdition.COMMUNITY,
+        RBAC_ENABLED=False,
+    )
+    server, _, _ = collaboration_server
+    redis, commands = redis_transport
+    redis_state = RedisState()
+    commands.side_effect = redis_state.execute
+    monkeypatch.setattr(workflow_collaboration_repository, "redis_client", redis)
+    service = WorkflowCollaborationService(workflow.repository, server, server_id="test-worker")
+    service._refresh_server_heartbeat()
+    service._heartbeat_started = True
+    monkeypatch.setattr(workflow, "collaboration_service", service)
+    sent: list[_RoomEvent] = []
+    emit = server.emit
+
+    def record(name: str, payload: dict[str, object], *, room: str, skip_sid: str | None = None) -> None:
+        sent.append(_RoomEvent(name, payload, room, skip_sid))
+        emit(name, payload, room=room, skip_sid=skip_sid)
+
+    monkeypatch.setattr(server, "emit", record)
+    with app_draft_workflow_was_synced.muted():
+        try:
+            yield _LeaderlessRoom(seed_crdt_workflow(sqlite_session_factory), server, redis_state, sent)
+        finally:
+            gevent.killall(list(service._flush_timers.values()))
+
+
+def test_v2_join_rejects_legacy_and_syncs_snapshot_or_delta(leaderless_room: _LeaderlessRoom) -> None:
+    """Join replays accepted WAL without a leader or a projected draft write."""
+    room = leaderless_room
+    fixture = room.fixture
+    sid = room.socket(fixture.editor)
+    for legacy in ({"workflow_id": fixture.app.id}, {"workflow_id": fixture.app.id, "protocol_version": 1}):
+        assert room.server.handlers["/"]["user_connect"](sid, legacy) == ({"msg": "client_upgrade_required"}, 426)
+    assert room.events == []
+    expected = {"msg": "connected", "sid": sid, "user_id": fixture.editor.id}
+    assert room.join(sid) == expected
+    initial = room.sync_for(sid)
+    assert (initial["resetRequired"], initial["epoch"], initial["seq"]) == (True, 1, 0)
+    assert "serverDelta" not in initial
+
+    state = fixture.checkpoint()
+    seq = fixture.append(state, node_edit(state.snapshot, "start", {"title": "Accepted during mount"}))
+    assert room.join(sid, epoch=state.epoch, clientVersion=base64.b64encode(state.version_vector).decode()) == expected
+    sync = room.sync_for(sid)
+    assert (sync["resetRequired"], sync["epoch"], sync["seq"]) == (False, state.epoch, seq)
+    assert "snapshot" not in sync
+    current = load_loro_doc(state.snapshot)
+    delta = sync["serverDelta"]
+    assert isinstance(delta, bytes)
+    current.import_(delta)
+    data = export_graph_from_loro_doc(current)["nodes"][0]["data"]
+    assert isinstance(data, dict)
+    assert data["title"] == "Accepted during mount"
+    assert room.join(sid, epoch=0, clientVersion=state.version_vector) == expected
+    assert room.sync_for(sid)["resetRequired"] is True
+    assert all("isLeader" not in item.payload for item in room.events)
+    assert all(
+        key.startswith((b"wf_collab:sid:", b"wf_collab:hb:", b"wf_collab:epoch:")) for key in room.redis_state.values
+    )
+    assert set(room.redis_state.hashes) == {workflow.repository.workflow_key(fixture.app.id).encode()}
+    with fixture.sessions() as session:
+        assert session.get(WorkflowCrdtUpdate, seq) is not None
+        assert stored_draft(session, fixture).graph_dict["nodes"][0]["data"]["title"] == "Draft"
+
+
+def test_v2_graph_ack_follows_commit_and_rejects_bad_or_stale_updates(leaderless_room: _LeaderlessRoom) -> None:
+    """A valid packet is durable and broadcast; both epoch checks and packet validation fence failures."""
+    room = leaderless_room
+    fixture = room.fixture
+    sid = room.socket(fixture.editor)
+    room.join(sid)
+    state = fixture.checkpoint()
+    delta = node_edit(state.snapshot, "start", {"title": "Socket edit"})
+    room.events.clear()
+
+    assert room.graph_event(sid, epoch=state.epoch, delta=b"invalid") == ({"msg": "invalid_update"}, 400)
+    assert room.graph_event(sid, epoch=state.epoch + 1, delta=delta) == (
+        {"msg": "epoch_mismatch", "currentEpoch": state.epoch},
+        409,
+    )
+    assert room.events == []
+
+    ack = room.graph_event(sid, epoch=state.epoch, delta=base64.b64encode(delta).decode())
+    with fixture.sessions() as session:
+        row = session.scalars(select(WorkflowCrdtUpdate)).one()
+        assert row.update_bytes == delta
+        assert row.user_id == fixture.editor.id
+        assert ack == ({"ok": True, "epoch": state.epoch, "seq": row.seq}, 200)
+        assert room.events == [
+            _RoomEvent("graph_update", {"epoch": state.epoch, "seq": row.seq, "delta": delta}, fixture.app.id, sid)
+        ]
+
+    with fixture.sessions.begin() as session:
+        draft = stored_draft(session, fixture)
+        next_epoch, _, _ = build_crdt_store(SQLAlchemyWorkflowCrdtRepository(session)).reset_from_graph(
+            fixture.app.id, draft.graph_dict, tenant_id=fixture.app.tenant_id
+        )
+    room.events.clear()
+    assert room.graph_event(sid, epoch=state.epoch, delta=delta) == (
+        {"msg": "epoch_mismatch", "currentEpoch": next_epoch},
+        409,
+    )
+    assert room.events == []
+    assert workflow.repository.get_cached_epoch(fixture.app.id) == next_epoch
+
+
+def test_v2_rechecks_editor_access_before_accepting_an_update(leaderless_room: _LeaderlessRoom) -> None:
+    """An expired admission cannot write or retain its socket after an editor is demoted."""
+    room = leaderless_room
+    fixture = room.fixture
+    sid = room.socket(fixture.editor)
+    other = room.socket(fixture.editor)
+    room.join(sid)
+    room.join(other)
+    state = fixture.checkpoint()
+    mapping = workflow.repository.get_sid_mapping(sid)
+    assert mapping is not None
+    assert workflow.repository.mark_auth_checked(sid, mapping, checked_at=0)
+    with fixture.sessions.begin() as session:
+        session.scalars(select(TenantAccountJoin)).one().role = TenantAccountRole.NORMAL
+    room.events.clear()
+
+    assert room.graph_event(sid, epoch=state.epoch, delta=node_edit(state.snapshot, "start", {"title": "Revoked"})) == (
+        {"msg": "access_revoked"},
+        403,
+    )
+    assert _RoomEvent("access_revoked", {"workflow_id": fixture.app.id}, sid, None) in room.events
+    assert not any(update.name == "graph_update" for update in room.events)
+    assert not room.server.manager.is_connected(sid, "/")
+    assert workflow.repository.get_sid_mapping(sid) is None
+    with fixture.sessions() as session:
+        assert session.scalar(select(WorkflowCrdtUpdate)) is None
+
+
+@pytest.mark.parametrize("trigger", ["batch", "last-disconnect"])
+def test_v2_flushes_on_batch_threshold_or_last_disconnect(
+    leaderless_room: _LeaderlessRoom, config_overrides: Callable[..., None], trigger: str
+) -> None:
+    """Immediate projection consumes acknowledged WAL and replaces any debounced job."""
+    room = leaderless_room
+    fixture = room.fixture
+    sid = room.socket(fixture.editor)
+    room.join(sid)
+    state = fixture.checkpoint()
+    config_overrides(
+        WORKFLOW_COLLABORATION_CRDT_FLUSH_DEBOUNCE_SECONDS=10, WORKFLOW_COLLABORATION_CRDT_FLUSH_BATCH_THRESHOLD=2
+    )
+    first = node_edit(state.snapshot, "start", {"title": "First edit"})
+    room.graph_event(sid, epoch=state.epoch, delta=first)
+    scheduled = workflow.collaboration_service._flush_timers[fixture.app.id]
+    if trigger == "batch":
+        room.graph_event(sid, epoch=state.epoch, delta=node_edit(state.snapshot, "start", {"desc": "Second edit"}))
+    else:
+        room.server.disconnect(sid)
+    immediate = workflow.collaboration_service._flush_timers[fixture.app.id]
+    assert immediate is not scheduled
+    immediate.join(timeout=2)
+    assert immediate.successful()
+    with fixture.sessions() as session:
+        assert session.scalar(select(WorkflowCrdtUpdate)) is None
+        assert stored_draft(session, fixture).graph_dict["nodes"][0]["data"]["title"] == "First edit"
+
+
+def test_v2_active_revocation_and_deletion_disconnect_registered_sockets(leaderless_room: _LeaderlessRoom) -> None:
+    """Active notifications reach the target sockets and remove their admissions."""
+    room = leaderless_room
+    fixture = room.fixture
+    sid = room.socket(fixture.editor)
+    room.join(sid)
+    workflow.collaboration_service.notify_access_revoked(fixture.app.id, fixture.editor.id)
+    assert not room.server.manager.is_connected(sid, "/")
+    assert _RoomEvent("access_revoked", {"workflow_id": fixture.app.id}, sid, None) in room.events
+
+    replacement = room.socket(fixture.editor)
+    room.join(replacement)
+    workflow.collaboration_service.notify_app_deleted(fixture.app.id)
+    assert not room.server.manager.is_connected(replacement, "/")
+    assert _RoomEvent("app_deleted", {"workflow_id": fixture.app.id}, replacement, None) in room.events

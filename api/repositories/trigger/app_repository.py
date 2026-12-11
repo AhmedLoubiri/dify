@@ -24,6 +24,7 @@ from services.trigger.app_trigger_store import (
     WebhookTriggerRecord,
 )
 from services.trigger.webhook_service import UnavailableWebhook, WebhookContext, WebhookNotFoundError
+from services.workflow_crdt_service import ensure_draft_projected
 
 
 def _require_workflow_app(session: Session, context: RequestContext, app_id: str) -> None:
@@ -50,6 +51,7 @@ class SQLAlchemyAppTriggerRepository(AppTriggerStore):
         self._session_factory = session_factory
 
     def get_webhook_context(self, *, webhook_id: str, debug: bool) -> WebhookContext | UnavailableWebhook:
+        """Read projected draft configuration for debug or the active publication for production."""
         with self._session_factory() as session:
             webhook = session.scalar(
                 select(WorkflowWebhookTrigger).where(WorkflowWebhookTrigger.webhook_id == webhook_id).limit(1)
@@ -58,6 +60,7 @@ class SQLAlchemyAppTriggerRepository(AppTriggerStore):
                 raise WebhookNotFoundError(f"Webhook not found: {webhook_id}")
             status = None
             if debug:
+                ensure_draft_projected(webhook.app_id, tenant_id=webhook.tenant_id, session=session)
                 workflow = session.scalar(
                     select(Workflow)
                     .where(
@@ -168,8 +171,10 @@ class SQLAlchemyAppTriggerRepository(AppTriggerStore):
 
     @override
     def get_webhook(self, context: RequestContext, app_id: str, node_id: str) -> WebhookTriggerRecord:
+        """Resolve the admitted app's webhook binding after projecting accepted draft edits."""
         with self._session_factory() as session:
             _require_workflow_app(session, context, app_id)
+            ensure_draft_projected(app_id, tenant_id=context.active_workspace_id, session=session)
             webhook = session.scalar(
                 select(WorkflowWebhookTrigger).where(
                     WorkflowWebhookTrigger.tenant_id == context.active_workspace_id,

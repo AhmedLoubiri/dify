@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from time import perf_counter
 from typing import TYPE_CHECKING, Literal, NotRequired, Protocol, TypedDict
 
-from loro import EncodedBlobMode, ExportMode, LoroDoc, LoroList, LoroMap, VersionVector
+from loro import EncodedBlobMode, ExportMode, LoroDoc, LoroList, LoroMap, ValueOrContainer, VersionVector
 
 if TYPE_CHECKING:
     from loro import LoroValue
@@ -91,33 +91,12 @@ def build_loro_doc_from_graph(graph: Mapping[str, LoroValue]) -> LoroDoc:
     nodes = doc.get_map("nodes")
     edges = doc.get_map("edges")
     for node in _objects(graph.get("nodes")):
-        node_id = node["id"]
-        assert isinstance(node_id, str)
-        container = nodes.insert_container(node_id, LoroMap())
-        assert isinstance(container, LoroMap)
-        for key in _REQUIRED_NODE_FIELDS:
-            container.insert(key, node.get(key))
-        for key in _OPTIONAL_NODE_FIELDS:
-            if key in node:
-                container.insert(key, node[key])
+        _insert_node(nodes, node)
 
-        data = container.insert_container("data", LoroMap())
-        assert isinstance(data, LoroMap)
-        if isinstance(node_data := node.get("data"), dict):
-            for key, value in node_data.items():
-                if key != "selected" and (not key.startswith("_") or key in _SHARED_PRIVATE_DATA_FIELDS):
-                    if key in {"variables", "parameters"} or (key == "prompt_template" and isinstance(value, list)):
-                        items = data.insert_container(key, LoroList())
-                        assert isinstance(items, LoroList)
-                        if isinstance(value, list):
-                            for item in value:
-                                items.push(item)
-                    else:
-                        data.insert(key, value)
-
-    for edge in _objects(graph.get("edges")):
-        edge_id = edge["id"]
-        assert isinstance(edge_id, str)
+    for index, edge in enumerate(_objects(graph.get("edges"))):
+        edge_id = edge.get("id")
+        if not isinstance(edge_id, str):
+            edge_id = f"edge:{index}"
         if isinstance(edge_data := edge.get("data"), dict):
             edge = {
                 **edge,
@@ -126,6 +105,78 @@ def build_loro_doc_from_graph(graph: Mapping[str, LoroValue]) -> LoroDoc:
         edges.insert(edge_id, edge)
     doc.commit()
     return doc
+
+
+def _insert_node(nodes: LoroMap, node: GraphItem) -> None:
+    """Write a canvas node using the shared node and data container layout."""
+    node_id = node["id"]
+    assert isinstance(node_id, str)
+    container = nodes.insert_container(node_id, LoroMap())
+    assert isinstance(container, LoroMap)
+    for key in _REQUIRED_NODE_FIELDS:
+        container.insert(key, node.get(key))
+    for key in _OPTIONAL_NODE_FIELDS:
+        if key in node:
+            container.insert(key, node[key])
+
+    data = container.insert_container("data", LoroMap())
+    assert isinstance(data, LoroMap)
+    if isinstance(node_data := node.get("data"), dict):
+        for key, value in node_data.items():
+            if key != "selected" and (not key.startswith("_") or key in _SHARED_PRIVATE_DATA_FIELDS):
+                _insert_node_data_value(data, key, value)
+
+
+def _insert_node_data_value(data: LoroMap, key: str, value: LoroValue) -> None:
+    """Preserve the shared list representation of editable array fields."""
+    if key in {"variables", "parameters"} or (key == "prompt_template" and isinstance(value, list)):
+        items = data.insert_container(key, LoroList())
+        assert isinstance(items, LoroList)
+        if isinstance(value, list):
+            for item in value:
+                items.push(item)
+    else:
+        data.insert(key, value)
+
+
+def _map_entry(parent: LoroMap, key: str) -> LoroMap | None:
+    """Return a nested map when the key holds a Loro map container."""
+    value = parent.get(key)
+    if isinstance(value, ValueOrContainer.Container) and isinstance(value.container, LoroMap):
+        return value.container
+    return None
+
+
+def _backfill_node_data(doc: LoroDoc, before: ProjectedGraph, after: Mapping[str, LoroValue]) -> bytes | None:
+    """Apply server-owned binding fields while preserving the other canvas history and live containers.
+
+    Projection finalization may edit node data. The graph topology and node identities stay fixed.
+    """
+    original_data = {node["id"]: node.get("data") for node in before["nodes"] if isinstance(node["id"], str)}
+    version = doc.oplog_vv
+    nodes = doc.get_map("nodes")
+    for node in _objects(after.get("nodes")):
+        node_id = node["id"]
+        assert isinstance(node_id, str)
+        previous = original_data[node_id]
+        current = node["data"]
+        if current != previous:
+            node_map = _map_entry(nodes, node_id)
+            if node_map is None:
+                nodes.insert(node_id, node)
+            elif (data_map := _map_entry(node_map, "data")) is None:
+                node_map.insert("data", current)
+            else:
+                assert isinstance(previous, dict)
+                assert isinstance(current, dict)
+                for key in previous.keys() - current.keys():
+                    data_map.delete(key)
+                for key, value in current.items():
+                    if key not in previous or previous[key] != value:
+                        _insert_node_data_value(data_map, key, value)
+
+    doc.commit()
+    return doc.export(ExportMode.Updates(version)) if doc.oplog_vv.distance_between(version) else None
 
 
 def _project_children(node: GraphItem, children: Sequence[GraphItem]) -> GraphItem:
@@ -175,10 +226,11 @@ def project_valid_graph(raw_nodes: Sequence[GraphItem], raw_edges: Sequence[Grap
         node = reachable.popleft()
         node_id = node["id"]
         assert isinstance(node_id, str)
-        children = children_by_parent.get(node_id, ())
-        reachable.extend(children)
-        valid_ids.add(node_id)
-        projected_nodes.append(_project_children(node, children))
+        if node_id not in valid_ids:
+            children = children_by_parent.get(node_id, ())
+            reachable.extend(children)
+            valid_ids.add(node_id)
+            projected_nodes.append(_project_children(node, children))
 
     return {
         "nodes": projected_nodes,
@@ -308,8 +360,12 @@ class LockedWorkflowCrdt(Protocol):
         """Read this app's buffered updates in ascending sequence for the supplied epoch."""
         ...
 
-    def save_checkpoint(self, state: CrdtState, graph: ProjectedGraph | None) -> CrdtState:
-        """Save the state and its draft hash, replacing the draft graph only when one is supplied.
+    def stage_draft_graph(self, graph: ProjectedGraph, *, editor: str) -> None:
+        """Stage a changed projection on the locked draft for the current editor."""
+        ...
+
+    def save_checkpoint(self, state: CrdtState) -> CrdtState:
+        """Save the state with the final staged draft's hash.
 
         Delete updates through the checkpoint watermark in its epoch. A zero watermark
         resets the log across all epochs. All writes stay in the caller's transaction.
@@ -379,12 +435,13 @@ class WorkflowCrdtStore:
         state = self._reset_locked(locked, graph)
         return state.epoch, state.snapshot, state.version_vector
 
-    def load_current_doc(self, app_id: str, *, tenant_id: str) -> tuple[int, LoroDoc]:
-        """Load the current epoch and merge its WAL for sync without advancing the watermark."""
+    def load_current_doc(self, app_id: str, *, tenant_id: str) -> tuple[int, int, LoroDoc]:
+        """Return the epoch, latest accepted sequence, and doc without projecting the WAL."""
         locked = self._persistence.lock_draft_and_state(app_id, tenant_id=tenant_id)
         state = self._get_or_init_locked(locked, app_id=app_id, tenant_id=tenant_id)
-        doc, _ = _replay_updates(state, locked.updates(state.epoch), app_id=app_id, tenant_id=tenant_id)
-        return state.epoch, doc
+        updates = locked.updates(state.epoch)
+        doc, _ = _replay_updates(state, updates, app_id=app_id, tenant_id=tenant_id)
+        return state.epoch, updates[-1].seq if updates else state.applied_seq, doc
 
     def ensure_draft_projected(self, app_id: str, *, tenant_id: str) -> CrdtState | None:
         """Flush observed WAL rows before a draft read; return None when the log is empty."""
@@ -395,10 +452,26 @@ class WorkflowCrdtStore:
     def flush_crdt_to_draft(self, app_id: str, *, tenant_id: str) -> CrdtState:
         """Checkpoint the locked epoch, preserve its pending ops and compact its log atomically."""
         locked = self._persistence.lock_draft_and_state(app_id, tenant_id=tenant_id)
+        state, _ = self.flush_locked(locked, app_id=app_id, tenant_id=tenant_id, finalize_projection=None)
+        return state
+
+    def flush_locked(
+        self,
+        locked: LockedWorkflowCrdt,
+        *,
+        app_id: str,
+        tenant_id: str,
+        finalize_projection: Callable[[str], None] | None,
+    ) -> tuple[CrdtState, bytes | None]:
+        """Project a locked draft, then checkpoint any node data written by its transaction participants.
+
+        The caller holds both locks. The finalizer runs only on a graph change and may edit node data.
+        A failure leaves rollback to the caller. The optional delta contains the finalizer's edits.
+        """
         state = self._get_or_init_locked(locked, app_id=app_id, tenant_id=tenant_id)
         updates = locked.updates(state.epoch)
         if not updates:
-            return state
+            return state, None
 
         started = perf_counter()
         doc, editor = _replay_updates(state, updates, app_id=app_id, tenant_id=tenant_id)
@@ -406,6 +479,17 @@ class WorkflowCrdtStore:
         draft_graph = locked.draft_graph
         viewport = draft_graph.get("viewport")
         graph = export_graph_from_loro_doc(doc, viewport=viewport if isinstance(viewport, dict) else None)
+        context = {"app_id": app_id, "tenant_id": tenant_id, "epoch": state.epoch, "applied_seq": updates[-1].seq}
+        delta = None
+        if draft_graph.get("nodes") and not graph["nodes"]:
+            logger.warning("workflow_crdt_empty_projection", extra=context)
+        elif editor is not None and graph != draft_graph:
+            locked.stage_draft_graph(graph, editor=editor)
+            if finalize_projection is not None:
+                finalize_projection(editor)
+                if (final_graph := locked.draft_graph) != graph:
+                    delta = _backfill_node_data(doc, graph, final_graph)
+
         checkpoint = CrdtState(
             epoch=state.epoch,
             snapshot=doc.export(ExportMode.Snapshot()),
@@ -416,17 +500,7 @@ class WorkflowCrdtStore:
             updated_by=editor if editor is not None else state.updated_by,
         )
         exported = perf_counter()
-        context = {
-            "app_id": app_id,
-            "tenant_id": tenant_id,
-            "epoch": state.epoch,
-            "applied_seq": checkpoint.applied_seq,
-        }
-        graph_to_save = graph if editor is not None and graph != draft_graph else None
-        if draft_graph.get("nodes") and not graph["nodes"]:
-            logger.warning("workflow_crdt_empty_projection", extra=context)
-            graph_to_save = None
-        saved = locked.save_checkpoint(checkpoint, graph_to_save)
+        saved = locked.save_checkpoint(checkpoint)
         logger.info(
             "workflow_crdt_flush",
             extra={
@@ -436,7 +510,7 @@ class WorkflowCrdtStore:
                 "export_ms": (exported - imported) * 1000,
             },
         )
-        return saved
+        return saved, delta
 
     def _get_or_init_locked(self, locked: LockedWorkflowCrdt, *, app_id: str, tenant_id: str) -> CrdtState:
         """Reuse the aligned checkpoint or rebuild it from the locked draft."""
@@ -464,7 +538,7 @@ class WorkflowCrdtStore:
             applied_seq=0,
             updated_by=locked.draft_editor,
         )
-        return locked.save_checkpoint(checkpoint, None)
+        return locked.save_checkpoint(checkpoint)
 
 
 def _replay_updates(

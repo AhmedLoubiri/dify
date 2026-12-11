@@ -5,6 +5,7 @@ from typing import Annotated, cast
 from flask import Request as FlaskRequest
 from pydantic import UUID4, BaseModel, Field, ValidationError
 
+from configs import dify_config
 from core.db.session_factory import session_factory
 from extensions.ext_application_services import application_services
 from extensions.ext_socketio import sio
@@ -17,6 +18,7 @@ from services.workflow_collaboration_service import (
     WorkflowCollaborationNotEntitledError,
     WorkflowCollaborationService,
     WorkflowPageResume,
+    decode_collaboration_binary,
 )
 
 repository = WorkflowCollaborationRepository()
@@ -26,6 +28,13 @@ collaboration_service = WorkflowCollaborationService(repository, sio)
 class WorkflowPageResumePayload(BaseModel):
     page_id: UUID4
     sequence: Annotated[int, Field(strict=True, ge=1)]
+
+
+class WorkflowV2JoinPayload(BaseModel):
+    """An optional epoch and Loro version vector from a v2 editor's local document."""
+
+    epoch: int | None = None
+    client_version: bytes | str | None = Field(default=None, alias="clientVersion")
 
 
 def _sio_on(event: str) -> Callable[[Callable[..., object]], Callable[..., object]]:
@@ -76,13 +85,17 @@ def socket_connect(sid, environ, auth=None):
 @_sio_on("user_connect")
 @observe_workflow_event("user_connect", sio)
 def handle_user_connect(sid: str, data: object) -> dict[str, object] | tuple[dict[str, str], int]:
-    """Validate an optional page resume before admitting an authenticated socket to the room.
+    """Validate the enabled protocol before admitting an authenticated socket to a room.
 
-    Legacy clients may send the workflow ID alone. Invalid payloads return a 400 ACK
-    before any room state is changed.
+    V1 accepts the workflow ID and optional page resume. V2 requires protocol version 2
+    and accepts an optional client cursor. Invalid joins leave room state unchanged.
     """
     if not isinstance(data, dict) or not isinstance(workflow_id := data.get("workflow_id"), str) or not workflow_id:
         return {"msg": "workflow_id is required"}, 400
+    if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED:
+        if type(data.get("protocol_version")) is not int or data["protocol_version"] != 2:
+            return {"msg": "client_upgrade_required"}, 426
+        return _join_v2_room(sid, workflow_id, data)
 
     resume = None
     if (raw_resume := data.get("resume")) is not None:
@@ -107,6 +120,31 @@ def handle_user_connect(sid: str, data: object) -> dict[str, object] | tuple[dic
 
     user_id, is_leader = result
     return {"msg": "connected", "user_id": user_id, "sid": sid, "isLeader": is_leader}
+
+
+def _join_v2_room(sid: str, workflow_id: str, data: object) -> dict[str, object] | tuple[dict[str, str], int]:
+    """Admit a v2 socket and send a checkpoint or delta based on its validated cursor."""
+    try:
+        payload = WorkflowV2JoinPayload.model_validate(data, strict=True)
+    except ValidationError:
+        return {"msg": "invalid client cursor"}, 400
+    try:
+        version = decode_collaboration_binary(payload.client_version) if payload.client_version is not None else None
+    except ValueError:
+        version = None
+    try:
+        with sio.app.app_context(), session_factory.create_session() as session:
+            user_id = collaboration_service.join_v2_workflow_room(
+                workflow_id, sid, session=session, client_epoch=payload.epoch, client_version=version
+            )
+    except BillingUpstreamError:
+        logging.exception("Failed to check collaboration entitlement (workflow_id=%s)", workflow_id)
+        return {"msg": "collaboration_unavailable"}, 503
+    except WorkflowCollaborationNotEntitledError:
+        return {"msg": "not_entitled"}, 403
+    if user_id is None:
+        return {"msg": "unauthorized"}, 401
+    return {"msg": "connected", "user_id": user_id, "sid": sid}
 
 
 @_sio_on("get_online_user_avatars")
@@ -150,7 +188,8 @@ def handle_collaboration_event(sid, data):
 @_sio_on("graph_event")
 @observe_workflow_event("graph_event", sio)
 def handle_graph_event(sid, data):
-    """
-    Handle graph events - simple broadcast relay.
-    """
+    """Relay v1 packets or persist v2 packets with application services available for rechecks."""
+    if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED:
+        with sio.app.app_context():
+            return collaboration_service.relay_graph_event(sid, data)
     return collaboration_service.relay_graph_event(sid, data)

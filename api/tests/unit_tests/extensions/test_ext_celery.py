@@ -264,6 +264,35 @@ def test_guest_connection_cleanup_schedule_and_worker_queue(
             assert "guest_connection_cleanup" not in schedule
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_workflow_crdt_recovery_is_scheduled_with_v2(enabled: bool) -> None:
+    """The existing retention worker receives the recovery job every 30 seconds when enabled."""
+    module = "tasks.workflow_crdt_flush_task"
+    task_name = f"{module}.flush_stale_workflow_crdt_updates"
+    import_module(module)
+    with (
+        setup_default_app(TestApp()),
+        config_overrides_context(
+            CELERY_BROKER_URL="memory://",
+            CELERY_BACKEND="disabled",
+            WORKFLOW_COLLABORATION_V2_ENABLED=enabled,
+            DISABLE_TELEMETRY=True,
+        ),
+        init_app(DifyApp(__name__)) as celery_app,
+    ):
+        assert module in celery_app.conf.imports
+        assert celery_app.tasks[task_name].queue == "retention"
+        schedule = celery_app.conf.beat_schedule
+        if enabled:
+            assert schedule["workflow-crdt-flush"] == {
+                "task": task_name,
+                "schedule": timedelta(seconds=30),
+                "options": {"expires": 30},
+            }
+        else:
+            assert "workflow-crdt-flush" not in schedule
+
+
 @pytest.mark.parametrize(
     ("enabled", "drain_while_disabled", "command_interval"),
     [

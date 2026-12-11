@@ -58,6 +58,7 @@ from models.workflow import (
     WorkflowDraftVariable,
     WorkflowDraftVariableFile,
 )
+from repositories.workflow.crdt_repository import SQLAlchemyWorkflowCrdtRepository
 from repositories.workflow.factory import WorkflowRepositoryFactory
 from services.api_token_service import ApiTokenCache
 from services.app_storage_cleanup_service import cleanup_app_storage, cleanup_app_uploads
@@ -512,6 +513,8 @@ def _delete_app_dataset_joins(tenant_id: str, app_id: str):
 
 
 def _delete_app_workflows(tenant_id: str, app_id: str):
+    """Delete the app's workflows, then remove the checkpoint and WAL they used."""
+
     def del_workflow(session: Session, workflow_id: str):
         session.execute(delete(Workflow).where(Workflow.id == workflow_id).execution_options(synchronize_session=False))
 
@@ -521,6 +524,8 @@ def _delete_app_workflows(tenant_id: str, app_id: str):
         del_workflow,
         "workflow",
     )
+    with session_factory.get_session_maker().begin() as session:
+        SQLAlchemyWorkflowCrdtRepository(session).delete_app_state(app_id, tenant_id=tenant_id)
 
 
 def _delete_workflow_agent_node_bindings(tenant_id: str, app_id: str) -> None:

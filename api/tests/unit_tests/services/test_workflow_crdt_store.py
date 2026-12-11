@@ -352,7 +352,7 @@ def test_sync_payload_catches_up_from_unprojected_wal(database: sessionmaker[Ses
     first, _ = _causal_updates(initial.snapshot)
     _append(database, first)
     with database.begin() as session:
-        epoch, current = _store(session).load_current_doc(_APP_ID, tenant_id=_TENANT_ID)
+        epoch, _, current = _store(session).load_current_doc(_APP_ID, tenant_id=_TENANT_ID)
         assert _draft(session).graph_dict == _graph()
         assert _store(session).has_pending_updates(_APP_ID, tenant_id=_TENANT_ID)
 

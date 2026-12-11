@@ -15,7 +15,7 @@ from models.account import TenantAccountJoin
 from models.agent import Agent, AgentKind, AgentScope, AgentStatus, WorkflowAgentBindingType, WorkflowAgentNodeBinding
 from models.agent_config_entities import WorkflowNodeJobConfig
 from models.external_agent import ExternalAgentHead
-from models.model import App
+from models.model import App, AppMode
 from models.workflow import Workflow
 from services.external_agents.contracts import (
     ExternalAgentConflictError,
@@ -31,6 +31,7 @@ from services.external_agents.workflow_portability import (
     reference_value,
 )
 from services.external_agents.workflow_runtime import ExternalNodeJob
+from services.workflow_crdt_service import publish_graph_reset, reset_draft_crdt
 
 
 def _target(session: Session, tenant_id: str, agent_id: str) -> Agent | None:
@@ -241,4 +242,9 @@ class ExternalWorkflowBindingRepository:
                 for identifier, data in iter_external_nodes(workflow.graph_dict)
                 if identifier in selected
             }
-            return RebindResult(workflow.id, workflow.unique_hash, selected, epochs)
+            graph_reset = (
+                reset_draft_crdt(session, workflow) if app.mode in (AppMode.WORKFLOW, AppMode.ADVANCED_CHAT) else None
+            )
+            result = RebindResult(workflow.id, workflow.unique_hash, selected, epochs)
+        publish_graph_reset(graph_reset)
+        return result

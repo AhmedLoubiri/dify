@@ -40,6 +40,7 @@ from services.human_input_v2.email_credential_codec import load_email_credential
 from services.human_input_v2.form_service import HumanInputDeliveryTestFormService, HumanInputTestFormError
 from services.human_input_v2.im_credential_codec import IMCredentialError
 from services.human_input_v2.resend_channel import ResendProviderGateway
+from services.workflow_crdt_service import ensure_draft_projected
 
 
 class MessageTemplateTestError(Exception):
@@ -155,7 +156,9 @@ class MessageTemplateTestService:
     def _load_draft(
         self, app_id: str, node_id: str, inputs: Mapping[str, JsonValue]
     ) -> tuple[HumanInputNodeData, VariablePool]:
+        """Resolve the admitted app's projected draft template and its validated inputs."""
         with self._sessions() as session:
+            ensure_draft_projected(app_id, tenant_id=str(self._tenant_id), session=session)
             workflow = session.scalar(
                 select(Workflow).where(
                     Workflow.tenant_id == str(self._tenant_id),

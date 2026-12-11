@@ -63,6 +63,7 @@ from services.model_provider.service import ModelProviderService
 from services.rbac import contracts as rbac_contracts
 from services.rbac_agent_access_service import initialize_agent_rbac_access
 from services.system_feature_service import SystemFeatureService
+from services.workflow_collaboration_service import notify_workflow_app_deleted
 from tasks.collect_agent_resources_task import enqueue_agent_resource_collection
 from tasks.remove_app_and_related_data_task import remove_app_and_related_data_task
 
@@ -720,6 +721,8 @@ class AppService:
         session.delete(app)
         session.commit()
 
+        if app.mode in (AppMode.WORKFLOW, AppMode.ADVANCED_CHAT):
+            notify_workflow_app_deleted(app.id)
         try:
             remove_app_and_related_data_task.delay(tenant_id=app.tenant_id, app_id=app.id)
         except Exception:
@@ -834,6 +837,8 @@ class AppService:
     def notify_deleted_app(deleted: AppDeletion, *, account_id: str | None) -> None:
         app = deleted.app
         app_was_deleted.send(app)
+        if app.mode in (AppMode.WORKFLOW, AppMode.ADVANCED_CHAT):
+            notify_workflow_app_deleted(app.id)
         try:
             remove_app_and_related_data_task.delay(tenant_id=app.tenant_id, app_id=app.id)
         except Exception:

@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from extensions.ext_socketio import sio
 from models.agent import (
     Agent,
     AgentConfigDraft,
@@ -20,7 +21,7 @@ from models.agent import (
 )
 from models.agent_config_entities import WorkflowNodeJobConfig
 from models.model import App, AppMode
-from models.workflow import Workflow
+from models.workflow import Workflow, WorkflowCrdtState, WorkflowCrdtUpdate
 from repositories.knowledge_fs_app_bindings import stage_published_agent_knowledge_bindings
 from repositories.workflow_agent_composer_queries import (
     WorkflowComposerRepository,
@@ -52,7 +53,9 @@ from tests.helpers.unit.agent_model_factories import (
     make_test_agent_snapshot,
     make_test_agent_workflow,
 )
+from tests.helpers.unit.config_override import apply_config_overrides
 from tests.helpers.unit.model_factories import make_dataset
+from tests.helpers.unit.services.workflow_crdt_fixtures import canvas_node, node_edit, seed_crdt_workflow
 
 
 def test_workflow_composer_reads_active_and_historical_roster_snapshots(sqlite_session: Session) -> None:
@@ -321,6 +324,51 @@ def workflow_composer_store(sqlite_session_factory: sessionmaker[Session]) -> Wo
             load_stager=lambda: get_knowledge_fs_runtime(sqlite_session_factory).app_bindings,
         ),
     )
+
+
+def test_composer_graph_edit_commits_a_new_collaboration_epoch(
+    sqlite_session_factory: sessionmaker[Session],
+    workflow_composer_store: WorkflowComposerRepository,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The committed session policy and CRDT reset are visible together to collaborators."""
+    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=True)
+    fixture = seed_crdt_workflow(
+        sqlite_session_factory,
+        graph={
+            "nodes": [
+                canvas_node(
+                    "agent", {"type": "agent", "version": "2", "agent_node_kind": "dify_agent", "title": "Agent"}
+                )
+            ],
+            "edges": [],
+        },
+    )
+    state = fixture.checkpoint()
+    seq = fixture.append(state, node_edit(state.snapshot, "agent", {"title": "Prior epoch"}))
+    resets: list[dict[str, object]] = []
+
+    def emit_reset(name: str, payload: dict[str, object], *, room: str) -> None:
+        assert name == "graph_reset"
+        assert room == fixture.app.id
+        with sqlite_session_factory() as session:
+            assert session.get_one(WorkflowCrdtState, fixture.app.id).epoch == state.epoch + 1
+            assert session.get(WorkflowCrdtUpdate, seq) is None
+        resets.append(payload)
+
+    monkeypatch.setattr(sio, "emit", emit_reset)
+    workflow_composer_store.save_node_job(
+        tenant_id=fixture.app.tenant_id,
+        target=WorkflowComposerTarget(WorkflowComposerTargetKind.WORKFLOW, fixture.app.id),
+        node_id="agent",
+        account_id=fixture.editor.id,
+        payload=ComposerSavePayload(
+            variant=ComposerVariant.WORKFLOW,
+            save_strategy=ComposerSaveStrategy.NODE_JOB_ONLY,
+            node_job=WorkflowNodeJobConfig(continue_agent_session=False),
+        ),
+    )
+    assert [reset["epoch"] for reset in resets] == [state.epoch + 1]
 
 
 @pytest.mark.parametrize("strategy", [ComposerSaveStrategy.SAVE_AS_NEW_AGENT, ComposerSaveStrategy.SAVE_TO_ROSTER])

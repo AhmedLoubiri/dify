@@ -35,7 +35,7 @@ from core.workflow.llm_environment_variable import (
 from core.workflow.nodes.agent_v2.validators import WorkflowAgentNodeValidator
 from core.workflow.nodes.trigger_schedule.trigger_schedule_node import TriggerScheduleNode
 from enums import DeploymentEdition
-from events.app_event import app_model_config_was_updated, app_was_created
+from events.app_event import app_draft_workflow_was_synced, app_model_config_was_updated, app_was_created
 from extensions.application_services.agent_retirement import retire_unowned_workflow_agents
 from extensions.ext_redis import redis_client
 from factories import variable_factory
@@ -110,6 +110,7 @@ from services.icon_configuration import (
 from services.knowledge_fs.knowledge_retrieval_v2.validation import missing_control_space_ids
 from services.plugin.dependencies_analysis import DependenciesAnalysisService
 from services.workflow.graph_diff import draft_token
+from services.workflow_crdt_service import ensure_draft_projected, publish_graph_reset, reset_draft_crdt
 from services.workflow_draft_variable_service import WorkflowDraftVariableService
 from services.workflow_service import WorkflowService
 
@@ -775,6 +776,8 @@ class AppDslService:
         raw_graph = workflow_section.get("graph", {}) if isinstance(workflow_section, Mapping) else {}
         if target_tenant and isinstance(raw_graph, Mapping):
             self._preflight_external_references(raw_graph, tenant_id=target_tenant, account_id=account.id)
+        if app is not None and app_mode in (AppMode.WORKFLOW, AppMode.ADVANCED_CHAT):
+            ensure_draft_projected(app.id, tenant_id=app.tenant_id, session=self._session)
         # Check the draft before any write so a refused import leaves the app and its cached dependencies alone.
         locked_draft = self._lock_draft_matching(app=app, draft_hash=draft_hash) if draft_hash is not None else None
         site_data = SiteDsl.model_validate(data["site"]) if data.get("site") is not None else None
@@ -894,7 +897,7 @@ class AppDslService:
 
                 workflow_service = WorkflowService()
                 current_draft_workflow = locked_draft or workflow_service.get_draft_workflow(
-                    app_model=app, session=self._session
+                    app_model=app, session=self._session, project_pending=False
                 )
                 unique_hash = current_draft_workflow.unique_hash if current_draft_workflow else None
                 graph = workflow_data.get("graph", {})
@@ -980,12 +983,16 @@ class AppDslService:
                         session=self._session,
                         draft_workflow=draft_workflow,
                     )
+                    graph_reset = reset_draft_crdt(self._session, draft_workflow)
                     self._session.commit()
+                    publish_graph_reset(graph_reset)
                     retire_unowned_workflow_agents(
                         tenant_id=app.tenant_id,
                         agent_ids=retirement_candidates,
                         account_id=account.id,
                     )
+                    if graph_reset is not None:
+                        app_draft_workflow_was_synced.send(app, synced_draft_workflow=draft_workflow)
             case AppMode.CHAT | AppMode.AGENT_CHAT | AppMode.COMPLETION:
                 # Initialize model config
                 model_config = data.get("model_config")

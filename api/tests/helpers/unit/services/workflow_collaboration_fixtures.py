@@ -7,6 +7,7 @@ from hashlib import sha1
 from redis.lock import Lock
 
 from repositories.workflow_collaboration_repository import (
+    _REFRESH_EPOCH_LUA,
     _UPDATE_SESSION_GRAPH_ACTIVE_LUA,
     WorkflowCollaborationRepository,
     WorkflowSessionInfo,
@@ -27,6 +28,14 @@ class RedisState:
 
     def execute(self, command: str, *args: object, **_kwargs: object) -> object:
         if command == "EVAL":
+            if args[0] == _REFRESH_EPOCH_LUA:
+                _, numkeys, epoch_key, epoch, ttl = args
+                assert numkeys == 1
+                key = self._bytes(epoch_key)
+                if int(self.values.get(key, b"0")) <= int(str(epoch)):
+                    self.values[key] = self._bytes(epoch)
+                    self.expirations[key] = int(str(ttl))
+                return None
             script, numkeys, workflow_key, sid, active, sequence = args
             assert script == _UPDATE_SESSION_GRAPH_ACTIVE_LUA
             assert numkeys == 1
@@ -56,6 +65,8 @@ class RedisState:
                 return self.values.get(key)
             case "SET" | "SETEX":
                 if "NX" in args and key in self.values:
+                    return None
+                if "XX" in args and key not in self.values:
                     return None
                 self.values[key] = self._bytes(args[2] if command == "SETEX" else args[1])
                 if command == "SETEX":

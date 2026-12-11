@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import inspect
 import json
 from contextlib import contextmanager, nullcontext
@@ -8,6 +9,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from typing import NoReturn
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from flask import Flask
@@ -19,22 +21,36 @@ from werkzeug.exceptions import BadRequest, HTTPException, NotFound, ServiceUnav
 
 from controllers.common.errors import InvalidArgumentError
 from controllers.console.app import workflow as workflow_module
-from controllers.console.app.error import DraftWorkflowNotExist, DraftWorkflowNotSync, TriggerNodeLimitExceededError
+from controllers.console.app.error import (
+    CollaborationClientUpgradeRequired,
+    DraftWorkflowNotExist,
+    DraftWorkflowNotSync,
+    TriggerNodeLimitExceededError,
+)
 from controllers.console.app.workflow import EvaluationPublishedWorkflowApi, WorkflowKindConvertApi
 from core.helper import encrypter
 from core.workflow.llm_environment_variable import LLMEnvironmentVariable
+from events.app_event import app_draft_workflow_was_synced
 from extensions.ext_application_services import ApplicationServices
+from extensions.ext_socketio import sio
 from graphon.file import File, FileTransferMethod, FileType
 from graphon.variables import SecretVariable, StringVariable
 from graphon.variables.variables import RAGPipelineVariable
 from models.account import Account
 from models.model import App, AppMode
-from models.workflow import Workflow, WorkflowType
+from models.workflow import Workflow, WorkflowCrdtUpdate, WorkflowType
 from services import workflow_variable_reference_validator as variable_reference_validator
 from services.app.access import AppAccessFilter
 from services.errors.app import TriggerNodeLimitExceededError as TriggerNodeLimitExceededServiceError
+from services.workflow_service import WorkflowService
 from tests.helpers.unit.config_override import apply_config_overrides
 from tests.helpers.unit.controllers.error_body import raised_error
+from tests.helpers.unit.services.workflow_crdt_fixtures import (
+    node_edit,
+    seed_crdt_workflow,
+    stored_draft,
+    workflow_graph,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -552,6 +568,86 @@ def test_sync_draft_workflow_force_does_not_bypass_hash_conflict(
     assert exc.value.code == 409
     sync_draft_workflow.assert_called_once()
     assert sync_draft_workflow.call_args.kwargs["unique_hash"] == "stale-hash"
+
+
+def test_v2_get_draft_returns_projected_graph_and_version_vector(
+    sqlite_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The draft response's graph and Loro cursor describe the same committed state."""
+    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=True)
+    monkeypatch.setattr(sio, "emit", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(workflow_module, "WorkflowService", lambda: WorkflowService(sqlite_session_factory))
+    fixture = seed_crdt_workflow(sqlite_session_factory)
+    original = fixture.checkpoint()
+    seq = fixture.append(original, node_edit(original.snapshot, "start", {"title": "Latest WAL"}))
+    handler = inspect.unwrap(workflow_module.DraftWorkflowApi.get)
+    with app_draft_workflow_was_synced.muted(), fixture.sessions.begin() as session:
+        response = handler(workflow_module.DraftWorkflowApi(), session, fixture.app)
+
+    state = fixture.checkpoint()
+    assert response["graph"]["nodes"][0]["data"]["title"] == "Latest WAL"
+    assert response["crdt_epoch"] == state.epoch
+    assert base64.b64decode(response["crdt_version_vector"]) == state.version_vector
+    with fixture.sessions() as session:
+        assert session.get(WorkflowCrdtUpdate, seq) is None
+
+
+def test_v2_draft_post_fences_legacy_autosave_and_allows_explicit_clear_and_variable_patch(
+    app: Flask, sqlite_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unrefreshed tab cannot replace the graph, while an explicit clear rotates the epoch."""
+    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=True)
+    monkeypatch.setattr(sio, "emit", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(workflow_module, "WorkflowService", lambda: WorkflowService(sqlite_session_factory))
+    fixture = seed_crdt_workflow(sqlite_session_factory)
+    state = fixture.checkpoint()
+    seq = fixture.append(state, node_edit(state.snapshot, "start", {"title": "WAL before clear"}))
+    resource = workflow_module.DraftWorkflowApi()
+    handler = inspect.unwrap(workflow_module.DraftWorkflowApi.post)
+    with fixture.sessions() as session:
+        monkeypatch.setattr(workflow_module.db, "session", lambda: session)
+        draft_hash = stored_draft(session, fixture).unique_hash
+        legacy: dict[str, object] = {"_is_collaborative": True, "features": {}, "hash": draft_hash}
+        with (
+            app.test_request_context(method="POST", json={**legacy, "graph": workflow_graph("Outdated tab")}),
+            pytest.raises(CollaborationClientUpgradeRequired) as caught,
+        ):
+            handler(resource, fixture.editor, fixture.app)
+        assert caught.value.code == 426
+        assert session.get(WorkflowCrdtUpdate, seq) is not None
+
+        with app.test_request_context(
+            method="POST",
+            json={
+                "_is_collaborative": True,
+                "environment_variable_patch": {
+                    "environment_variables": [
+                        {"id": str(uuid4()), "name": "shared_model", "value": "model", "value_type": "string"},
+                    ]
+                },
+            },
+        ):
+            assert handler(resource, fixture.editor, fixture.app)["result"] == "success"
+        assert stored_draft(session, fixture).environment_variables[0].name == "shared_model"
+        assert fixture.checkpoint().epoch == state.epoch
+        assert session.get(WorkflowCrdtUpdate, seq) is not None
+
+        with (
+            app_draft_workflow_was_synced.muted(),
+            app.test_request_context(
+                method="POST",
+                json={
+                    **legacy,
+                    "force": True,
+                    "graph": {"nodes": [], "edges": []},
+                },
+            ),
+        ):
+            assert handler(resource, fixture.editor, fixture.app)["result"] == "success"
+        assert stored_draft(session, fixture).graph_dict == {"nodes": [], "edges": []}
+    assert fixture.checkpoint().epoch == state.epoch + 1
+    with fixture.sessions() as session:
+        assert session.get(WorkflowCrdtUpdate, seq) is None
 
 
 @pytest.mark.parametrize("content_type", ["application/json", "text/plain"])
@@ -1333,7 +1429,7 @@ def test_workflow_online_users_filters_inaccessible_workflow(
         ]
     }
     assert pipeline_transactions == [False]
-    assert redis_keys == [f"{workflow_module.WORKFLOW_ONLINE_USERS_PREFIX}{app_id_1}"]
+    assert redis_keys == [f"workflow_online_users:{app_id_1}"]
     assert executions == [True]
     resolve_current_avatars.assert_called_once_with(account_ids=("u-1", "u-2"))
     assert queries == [([app_id_1, app_id_2], "tenant-1", unbound_session)]

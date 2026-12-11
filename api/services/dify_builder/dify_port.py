@@ -114,6 +114,7 @@ from services.dify_builder.run_mapping import (
     stream_chunk_as_mapping,
 )
 from services.errors.app import WorkflowHashNotEqualError
+from services.workflow_crdt_service import publish_graph_reset, reset_draft_crdt
 from services.workflow_execution_identity import build_workflow_execution_identity
 from services.workflow_generation import graph_normalizers
 from services.workflow_run_agg import WorkflowRunAgg
@@ -769,7 +770,9 @@ class WorkflowServiceDifyPort:
                 retirements = binding_service.sync_prepared_bindings(
                     actor=actor, workflow=updated, selections=selections
                 )
+                graph_reset = reset_draft_crdt(session, updated)
                 session.commit()
+                publish_graph_reset(graph_reset)
             new_hash = execution_revision(updated)
 
         if binding_service is not None:
@@ -1289,6 +1292,7 @@ class WorkflowServiceDifyPort:
             lock_execution(session, app_id=app_id)
             account = resolve_account(session, actor)
             app = load_app(session, app_id, actor)
+            draft = _load_draft_workflow_or_raise(app, session=session)
             # Publication writes the App pointer after locking the draft. Keep
             # metadata writers App-first while graph-only callers stay row-first.
             owner_id = session.scalar(
@@ -1299,7 +1303,6 @@ class WorkflowServiceDifyPort:
 
                 raise NotFoundError(f"app not found: {app_id}")
 
-            draft = _load_draft_workflow_or_raise(app, session=session)
             session.refresh(draft, with_for_update=True)
             if (
                 not expected_revision
@@ -1312,6 +1315,7 @@ class WorkflowServiceDifyPort:
                 session=session,
                 app_model=app,
                 account=account,
+                locked_draft=draft,
             )
 
             app_in_session = session.get(App, app_id)

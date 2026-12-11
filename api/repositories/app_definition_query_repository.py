@@ -31,6 +31,7 @@ from services.errors.app import IsDraftWorkflowError, WorkflowNotFoundError
 from services.web_app_runtime_query_service import WebAppRuntimeRecord
 from services.workflow.entities import TriggerWorkflowSnapshot
 from services.workflow.tool_credentials import requires_end_user_connections
+from services.workflow_crdt_service import ensure_draft_projected
 from services.workflow_test_credentials import BuilderScope, BuilderTestMembership
 
 
@@ -128,7 +129,9 @@ class AppDefinitionQueryRepository(AppDefinitionQuery):
         self._session_factory = session_factory
 
     def get_test_draft_graph(self, scope: BuilderScope) -> Mapping[str, Any] | None:
+        """Read the admitted Builder app's graph after projecting accepted edits."""
         with self._session_factory() as session:
+            ensure_draft_projected(scope.app_id, tenant_id=scope.tenant_id, session=session)
             workflow = session.scalar(
                 select(Workflow)
                 .join(App, App.id == Workflow.app_id)

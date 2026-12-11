@@ -5,6 +5,7 @@ from typing import NotRequired, TypedDict, override
 
 from redis.lock import Lock
 
+from configs import dify_config
 from extensions.ext_redis import redis_client
 from extensions.redis_names import serialize_redis_name
 
@@ -43,6 +44,13 @@ redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(session_info))
 return 1
 """
 
+_REFRESH_EPOCH_LUA = """
+local current = redis.call('GET', KEYS[1])
+if not current or tonumber(current) == nil or tonumber(current) <= tonumber(ARGV[1]) then
+    redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+end
+"""
+
 
 class WorkflowSessionInfo(TypedDict):
     user_id: str
@@ -59,6 +67,8 @@ class SidMapping(TypedDict):
     user_id: str
     server_id: NotRequired[str]
     page_id: NotRequired[str]
+    tenant_id: NotRequired[str]
+    last_auth_check_at: NotRequired[int]
 
 
 class WorkflowPageSession(TypedDict):
@@ -76,6 +86,8 @@ class WorkflowCollaborationRepository:
 
     @staticmethod
     def workflow_key(workflow_id: str) -> str:
+        if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED:
+            return f"wf_collab:online:{workflow_id}"
         return f"{WORKFLOW_ONLINE_USERS_PREFIX}{workflow_id}"
 
     @staticmethod
@@ -84,11 +96,33 @@ class WorkflowCollaborationRepository:
 
     @staticmethod
     def sid_key(sid: str) -> str:
+        if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED:
+            return f"wf_collab:sid:{sid}"
         return f"{WS_SID_MAP_PREFIX}{sid}"
 
     @staticmethod
     def server_key(server_id: str) -> str:
+        if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED:
+            return f"wf_collab:hb:{server_id}"
         return f"{WS_SERVER_HEARTBEAT_PREFIX}{server_id}"
+
+    @staticmethod
+    def epoch_key(workflow_id: str) -> str:
+        """Key the cache by workflow app ID."""
+        return f"wf_collab:epoch:{workflow_id}"
+
+    def get_cached_epoch(self, workflow_id: str) -> int | None:
+        """Return the cached epoch, with a cache miss for absent or invalid values."""
+        raw = self._redis.get(self.epoch_key(workflow_id))
+        try:
+            return int(raw) if isinstance(raw, (str, bytes)) else None
+        except ValueError:
+            return None
+
+    def refresh_cached_epoch(self, workflow_id: str, epoch: int) -> None:
+        """Refresh the TTL while fencing delayed writes from earlier commits."""
+        key = serialize_redis_name(self.epoch_key(workflow_id))
+        self._redis.eval(_REFRESH_EPOCH_LUA, 1, key, epoch, SESSION_STATE_TTL_SECONDS)
 
     @staticmethod
     def server_sessions_key(server_id: str) -> str:
@@ -116,26 +150,48 @@ class WorkflowCollaborationRepository:
             self._redis.expire(sid_key, SESSION_STATE_TTL_SECONDS)
 
     def set_session_info(
-        self, workflow_id: str, session_info: WorkflowSessionInfo, *, page_id: str | None = None
+        self,
+        workflow_id: str,
+        session_info: WorkflowSessionInfo,
+        *,
+        page_id: str | None = None,
+        tenant_id: str | None = None,
     ) -> None:
-        """Register a SID. With a page ID, it becomes active when that page points to it."""
+        """Register a SID with a v1 page credential or a v2 admitted tenant and auth timestamp."""
         workflow_key = self.workflow_key(workflow_id)
         sid_mapping: SidMapping = {"workflow_id": workflow_id, "user_id": session_info["user_id"]}
         if server_id := session_info.get("server_id"):
             sid_mapping["server_id"] = server_id
         if page_id is not None:
             sid_mapping["page_id"] = page_id
+        if tenant_id is not None:
+            sid_mapping["tenant_id"] = tenant_id
+            sid_mapping["last_auth_check_at"] = session_info["connected_at"]
 
-        self._redis.hset(workflow_key, session_info["sid"], json.dumps(session_info))
+        if tenant_id is None:
+            self._redis.hset(workflow_key, session_info["sid"], json.dumps(session_info))
         self._redis.set(
             self.sid_key(session_info["sid"]),
             json.dumps(sid_mapping),
             ex=SESSION_STATE_TTL_SECONDS,
         )
-        if server_id:
+        if tenant_id is not None:
+            self._redis.hset(workflow_key, session_info["sid"], json.dumps(session_info))
+        elif server_id:
             self._redis.hset(self.server_sessions_key(server_id), session_info["sid"], workflow_id)
             self._redis.expire(self.server_sessions_key(server_id), SESSION_STATE_TTL_SECONDS)
         self.refresh_session_state(workflow_id, session_info["sid"])
+
+    def mark_auth_checked(self, sid: str, mapping: SidMapping, *, checked_at: int) -> bool:
+        """Refresh a v2 admission without recreating a SID removed during the permission check."""
+        return bool(
+            self._redis.set(
+                self.sid_key(sid),
+                json.dumps({**mapping, "last_auth_check_at": checked_at}),
+                ex=SESSION_STATE_TTL_SECONDS,
+                xx=True,
+            )
+        )
 
     def _read_sid_mapping(self, sid: str) -> SidMapping | None:
         """Read the SID index, including entries that have been superseded."""
@@ -176,7 +232,7 @@ class WorkflowCollaborationRepository:
         mapping = self._read_sid_mapping(sid)
         if mapping is not None and mapping["workflow_id"] == workflow_id:
             self._redis.delete(self.sid_key(sid))
-            if server_id := mapping.get("server_id"):
+            if "tenant_id" not in mapping and (server_id := mapping.get("server_id")):
                 self._redis.hdel(self.server_sessions_key(server_id), sid)
         self._redis.hdel(self.workflow_key(workflow_id), sid)
 

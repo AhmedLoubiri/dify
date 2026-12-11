@@ -1037,6 +1037,7 @@ def test_create_or_update_app_forwards_imported_agent_purge_ids(monkeypatch: pyt
         "services.app_dsl_service.WorkflowAgentPublishService.validate_agent_nodes_for_draft_sync",
         Mock(),
     )
+    monkeypatch.setattr("services.app_dsl_service.reset_draft_crdt", lambda *_args: None)
     retire_unowned = Mock()
     monkeypatch.setattr(
         "services.app_dsl_service.retire_unowned_workflow_agents",

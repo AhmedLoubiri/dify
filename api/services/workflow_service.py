@@ -144,6 +144,12 @@ from services.workflow.tool_credentials import (
 )
 from services.workflow.tree_depth import validate_workflow_tree_depth
 from services.workflow.workflow_converter import WorkflowConverter
+from services.workflow_crdt_service import (
+    WORKFLOW_COLLABORATION_APP_MODES,
+    ensure_draft_projected,
+    publish_graph_reset,
+    reset_draft_crdt,
+)
 from services.workflow_node_variables import get_human_input_form_variable_mapping
 from services.workflow_run_agg import WorkflowRunAgg
 from services.workflow_version_number_service import allocate_version_number
@@ -255,15 +261,13 @@ class WorkflowService:
         return session.execute(stmt).scalar_one()
 
     @staticmethod
-    def get_draft_workflow(app_model: App, *, session: Session) -> Workflow | None:
-        """
-        Return the app's draft workflow, or None if no draft exists.
+    def get_draft_workflow(app_model: App, *, session: Session, project_pending: bool = True) -> Workflow | None:
+        """Return the admitted app's draft after projecting its accepted collaboration edits.
 
-        Reuses the caller's active session so workflow reads stay in the same
-        transaction as the surrounding request or task. No service construction
-        or Flask database binding is needed for this read.
+        Callers taking business locks project before those locks and pass project_pending=False
+        for any later reads in that transaction. A missing draft returns None.
         """
-        return session.scalar(
+        stmt = (
             select(Workflow)
             .where(
                 Workflow.tenant_id == app_model.tenant_id,
@@ -272,6 +276,11 @@ class WorkflowService:
             )
             .limit(1)
         )
+        if dify_config.WORKFLOW_COLLABORATION_V2_ENABLED and app_model.mode in WORKFLOW_COLLABORATION_APP_MODES:
+            if project_pending:
+                ensure_draft_projected(app_model.id, tenant_id=app_model.tenant_id, session=session)
+            stmt = stmt.execution_options(populate_existing=True)
+        return session.scalar(stmt)
 
     def get_draft_workflow_for_update(self, app_model: App, *, session: Session) -> Workflow | None:
         """Lock and refresh the admitted App's draft for the caller's transaction.
@@ -480,6 +489,8 @@ class WorkflowService:
         DSL import disables the intermediate commit and Agent binding sync so
         portable package references can be materialized atomically after the
         draft workflow has received its target-workspace id.
+        Callers supplying commit=False reset collaboration from the final graph
+        before committing and publish the reset after a successful commit.
 
         The Console editor and OpenAPI starter opt in to serialized creation
         and supply a transaction this method can commit. A hashless request
@@ -603,11 +614,14 @@ class WorkflowService:
                     draft_workflow=workflow,
                 )
 
-            # commit db session changes
+            graph_reset = None
             if commit:
+                if app_model.mode in WORKFLOW_COLLABORATION_APP_MODES:
+                    graph_reset = reset_draft_crdt(session, workflow)
                 session.commit()
 
         if commit:
+            publish_graph_reset(graph_reset)
             retire_unowned_workflow_agents(
                 tenant_id=app_model.tenant_id,
                 agent_ids=retirement_candidates,
@@ -626,12 +640,12 @@ class WorkflowService:
         deleted_environment_variable_ids: Sequence[str],
         account: Account,
         session: Session,
-    ) -> None:
+    ) -> Workflow:
         """Atomically merge per-ID environment-variable upserts and deletions into a draft workflow.
 
         The draft row is locked before reading its current variables so concurrent patches preserve
         variables they do not touch. Existing variables keep their order and new variables are appended.
-        The transaction is committed before this method returns.
+        Return the updated draft after committing the transaction.
         """
         workflow = self.get_draft_workflow_for_update(app_model=app_model, session=session)
         if not workflow:
@@ -645,6 +659,7 @@ class WorkflowService:
         workflow.updated_by = account.id
         workflow.updated_at = naive_utc_now()
         session.commit()
+        return workflow
 
     def update_draft_workflow_features(
         self,
@@ -736,7 +751,11 @@ class WorkflowService:
             account_id=account.id,
         )
 
+        graph_reset = (
+            reset_draft_crdt(session, draft_workflow) if app_model.mode in WORKFLOW_COLLABORATION_APP_MODES else None
+        )
         session.commit()
+        publish_graph_reset(graph_reset)
         retire_unowned_workflow_agents(
             tenant_id=app_model.tenant_id,
             agent_ids=retirement_candidates,
@@ -755,6 +774,7 @@ class WorkflowService:
         marked_name: str = "",
         marked_comment: str = "",
         workflow_kind: WorkflowKind | None = None,
+        locked_draft: Workflow | None = None,
     ) -> Workflow:
         """Publish an existing draft, preserving the active kind unless one is requested.
 
@@ -767,6 +787,9 @@ class WorkflowService:
         the copied graph and Agent node jobs represent the same session-policy
         generation. On Cloud each branch must fit the tenant's current depth limit;
         validation or entitlement failure publishes no version.
+
+        A caller supplying locked_draft must project pending edits before acquiring
+        its business locks and supply this app's draft locked in session.
         """
         workflow_kind = self._resolve_publish_workflow_kind(
             session=session,
@@ -789,7 +812,12 @@ class WorkflowService:
                 plan=publish_entitlement.plan if publish_entitlement is not None else None,
             )
 
-        draft_workflow = self.get_draft_workflow_for_update(app_model=app_model, session=session)
+        if locked_draft is None:
+            if app_model.mode in WORKFLOW_COLLABORATION_APP_MODES:
+                ensure_draft_projected(app_model.id, tenant_id=app_model.tenant_id, session=session)
+            draft_workflow = self.get_draft_workflow_for_update(app_model=app_model, session=session)
+        else:
+            draft_workflow = locked_draft
         if not draft_workflow:
             raise ValueError("No valid workflow found.")
         if publish_entitlement is not None:

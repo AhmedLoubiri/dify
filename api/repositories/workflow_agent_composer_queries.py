@@ -76,6 +76,7 @@ from services.agent.workflow_composer_store import (
 )
 from services.entities.agent_entities import ComposerSavePayload, ComposerSaveStrategy
 from services.entities.app_entities import AppCreationSettings
+from services.workflow_crdt_service import publish_graph_reset, reset_draft_crdt
 
 if TYPE_CHECKING:
     from repositories.knowledge_fs_app_bindings import StageAgentPublicationBindings
@@ -271,6 +272,7 @@ class WorkflowComposerRepository:
                 if previous_node_job_payload is not None
                 else None
             )
+            previous_graph = workflow.graph
             yield _ComposerDraftWrite(
                 session=session,
                 workflow=workflow,
@@ -278,6 +280,10 @@ class WorkflowComposerRepository:
                 previous_node_job=previous_node_job,
                 previous_node_job_payload=previous_node_job_payload,
             )
+            graph_reset = None
+            if target.kind != WorkflowComposerTargetKind.SNIPPET and workflow.graph != previous_graph:
+                graph_reset = reset_draft_crdt(session, workflow)
+        publish_graph_reset(graph_reset)
 
     def _stage_version_save(
         self,

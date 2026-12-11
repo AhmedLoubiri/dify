@@ -186,6 +186,12 @@ class DraftWorkflowNotSync(BaseHTTPException):
     code = 409
 
 
+class CollaborationClientUpgradeRequired(BaseHTTPException):
+    error_code = "client_upgrade_required"
+    description = "Refresh to use the current workflow collaboration protocol."
+    code = 426
+
+
 class AppImportListModeMismatchDetails(ResponseModel):
     list_mode: AppListMode
     app_mode: AppMode

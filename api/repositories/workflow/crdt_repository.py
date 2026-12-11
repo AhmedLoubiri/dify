@@ -1,8 +1,11 @@
 """SQLAlchemy persistence for the workflow CRDT store within a caller-owned transaction."""
 
+from __future__ import annotations
+
 import json
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import datetime
 from itertools import starmap
 from typing import override
 
@@ -10,6 +13,7 @@ from sqlalchemy import delete, exists, select
 from sqlalchemy.orm import Session
 
 from libs.datetime_utils import naive_utc_now
+from models.model import App, AppMode
 from models.workflow import Workflow, WorkflowCrdtState, WorkflowCrdtUpdate
 from services.workflow_crdt_store import (
     CrdtState,
@@ -31,7 +35,7 @@ class SQLAlchemyWorkflowCrdtRepository(WorkflowCrdtPersistence):
         self._session = session
 
     @override
-    def lock_draft_and_state(self, app_id: str, *, tenant_id: str) -> LockedWorkflowCrdt:
+    def lock_draft_and_state(self, app_id: str, *, tenant_id: str) -> _LockedWorkflowCrdt:
         """Acquire draft then checkpoint row locks; a draft also serializes first initialization."""
         draft = self._session.scalar(
             select(Workflow)
@@ -52,6 +56,15 @@ class SQLAlchemyWorkflowCrdtRepository(WorkflowCrdtPersistence):
         )
         return _LockedWorkflowCrdt(self._session, draft, state)
 
+    def has_state(self, app_id: str, *, tenant_id: str) -> bool:
+        """Probe for an existing collaboration epoch without loading its snapshot."""
+        return (
+            self._session.scalar(
+                select(exists().where(WorkflowCrdtState.app_id == app_id, WorkflowCrdtState.tenant_id == tenant_id))
+            )
+            is True
+        )
+
     @override
     def has_pending_updates(self, app_id: str, *, tenant_id: str) -> bool:
         """Check the app prefix of the WAL index without touching draft or checkpoint rows."""
@@ -60,6 +73,50 @@ class SQLAlchemyWorkflowCrdtRepository(WorkflowCrdtPersistence):
                 select(exists().where(WorkflowCrdtUpdate.app_id == app_id, WorkflowCrdtUpdate.tenant_id == tenant_id))
             )
             is True
+        )
+
+    def has_flush_batch(self, app_id: str, *, tenant_id: str, epoch: int, threshold: int) -> bool:
+        """Check for at least threshold pending rows in one epoch using the ordered WAL index."""
+        return (
+            self._session.scalar(
+                select(WorkflowCrdtUpdate.seq)
+                .where(
+                    WorkflowCrdtUpdate.app_id == app_id,
+                    WorkflowCrdtUpdate.tenant_id == tenant_id,
+                    WorkflowCrdtUpdate.epoch == epoch,
+                )
+                .order_by(WorkflowCrdtUpdate.seq)
+                .offset(threshold - 1)
+                .limit(1)
+            )
+            is not None
+        )
+
+    def stale_app_ids(self, *, before: datetime) -> list[tuple[str, str]]:
+        """Return the distinct app and tenant pairs with stale WAL for a live workflow app."""
+        rows = self._session.execute(
+            select(WorkflowCrdtUpdate.app_id, WorkflowCrdtUpdate.tenant_id)
+            .join(App, (App.id == WorkflowCrdtUpdate.app_id) & (App.tenant_id == WorkflowCrdtUpdate.tenant_id))
+            .where(
+                WorkflowCrdtUpdate.created_at < before,
+                App.status == "normal",
+                App.mode.in_((AppMode.WORKFLOW, AppMode.ADVANCED_CHAT)),
+            )
+            .distinct()
+        )
+        return [(app_id, tenant_id) for app_id, tenant_id in rows]
+
+    def delete_app_state(self, app_id: str, *, tenant_id: str) -> None:
+        """Remove the checkpoint and WAL after the app's drafts have been deleted."""
+        self._session.execute(
+            delete(WorkflowCrdtState).where(
+                WorkflowCrdtState.app_id == app_id, WorkflowCrdtState.tenant_id == tenant_id
+            )
+        )
+        self._session.execute(
+            delete(WorkflowCrdtUpdate).where(
+                WorkflowCrdtUpdate.app_id == app_id, WorkflowCrdtUpdate.tenant_id == tenant_id
+            )
         )
 
     @override
@@ -88,6 +145,12 @@ class _LockedWorkflowCrdt(LockedWorkflowCrdt):
         self._session = session
         self._draft = draft
         self._state = state
+        self._projected_at: datetime | None = None
+
+    @property
+    def draft(self) -> Workflow:
+        """Return the locked draft for transaction participants."""
+        return self._draft
 
     @property
     @override
@@ -139,13 +202,17 @@ class _LockedWorkflowCrdt(LockedWorkflowCrdt):
         return list(starmap(CrdtUpdate, rows))
 
     @override
-    def save_checkpoint(self, state: CrdtState, graph: ProjectedGraph | None) -> CrdtState:
-        """Write the supplied checkpoint, optionally project the draft, and compact the matching WAL."""
-        now = naive_utc_now()
-        if graph is not None:
-            self._draft.graph = json.dumps(graph)
-            self._draft.updated_at = now
-            self._draft.updated_by = state.updated_by
+    def stage_draft_graph(self, graph: ProjectedGraph, *, editor: str) -> None:
+        """Stage the graph and its editor on the locked draft before checkpointing."""
+        self._projected_at = naive_utc_now()
+        self._draft.graph = json.dumps(graph)
+        self._draft.updated_at = self._projected_at
+        self._draft.updated_by = editor
+
+    @override
+    def save_checkpoint(self, state: CrdtState) -> CrdtState:
+        """Write the checkpoint and compact its matching WAL in the caller's transaction."""
+        now = self._projected_at or naive_utc_now()
         saved = replace(state, base_draft_hash=self._draft.unique_hash)
         row = self._state
         if row is None:

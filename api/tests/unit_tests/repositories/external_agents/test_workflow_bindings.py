@@ -11,17 +11,19 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from typing_extensions import TypedDict
 
+from extensions.ext_socketio import sio
 from machinery.context import RequestContext
 from models.account import TenantAccountJoin, TenantAccountRole
 from models.agent import Agent, AgentKind, AgentScope, AgentSource, AgentStatus, WorkflowAgentNodeBinding
 from models.external_agent import ExternalAgentHead
 from models.model import App, AppMode
-from models.workflow import Workflow, WorkflowType
+from models.workflow import Workflow, WorkflowCrdtState, WorkflowCrdtUpdate, WorkflowType
 from repositories.external_agents.workflow_bindings import (
     ExternalWorkflowBindingRepository,
     project_external_bindings,
     sync_external_bindings,
 )
+from repositories.workflow.crdt_repository import SQLAlchemyWorkflowCrdtRepository
 from services.agent.dsl_entities import parse_agent_node_graph
 from services.agent.dsl_service import AgentDslService
 from services.agent.workflow_publish_service import WorkflowAgentPublishService
@@ -29,6 +31,10 @@ from services.app_dsl_service import AppDslService
 from services.external_agents.contracts import ExternalAgentConflictError, ExternalAgentForbiddenError
 from services.external_agents.io_contracts import JsonObject
 from services.external_agents.workflow_portability import reference_value
+from services.workflow_crdt_service import build_crdt_store, initialize_draft_crdt
+from services.workflow_crdt_store import export_graph_from_loro_doc
+from tests.helpers.unit.config_override import apply_config_overrides
+from tests.helpers.unit.services.workflow_crdt_fixtures import load_loro_doc, node_edit
 
 type BindingDomain = tuple[sessionmaker[Session], RequestContext, str, str, str, str]
 
@@ -92,7 +98,16 @@ def graph(agent_id: str) -> AgentGraph:
 @pytest.fixture
 def domain() -> Iterator[BindingDomain]:
     engine = create_engine("sqlite://")
-    for model in (TenantAccountJoin, Agent, ExternalAgentHead, WorkflowAgentNodeBinding, App, Workflow):
+    for model in (
+        TenantAccountJoin,
+        Agent,
+        ExternalAgentHead,
+        WorkflowAgentNodeBinding,
+        App,
+        Workflow,
+        WorkflowCrdtState,
+        WorkflowCrdtUpdate,
+    ):
         model.metadata.tables[model.__tablename__].create(engine)
     sessions = sessionmaker(engine, expire_on_commit=False)
     context = RequestContext("test", None, uid(), uid())
@@ -369,3 +384,51 @@ def test_batch_rebind_changes_only_selected_and_matching_unconnected_rows(domain
         assert rows["connected"].agent_id == agent_a
         assert rows["connected"].binding_epoch == connected_epoch
         assert rows["different"].agent_id is None
+
+
+def test_rebind_resets_the_checkpoint_from_the_materialized_external_binding(
+    domain: BindingDomain,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rebind commits its trusted binding epoch and retires the previous canvas WAL."""
+    sessions, context, app_id, workflow_id, _agent_a, agent_b = domain
+    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=True)
+    tenant_id = context.active_workspace_id
+    with sessions.begin() as session:
+        draft = stored(session, Workflow, workflow_id)
+        expected_hash = draft.unique_hash
+        initial = initialize_draft_crdt(session, app_id=app_id, tenant_id=tenant_id)
+        delta = node_edit(initial.snapshot, "one", {"title": "Prior epoch"})
+        _, seq = build_crdt_store(SQLAlchemyWorkflowCrdtRepository(session)).append_update(
+            app_id, tenant_id=tenant_id, epoch=initial.epoch, update_bytes=delta, user_id=context.account_id
+        )
+
+    payloads: list[dict[str, object]] = []
+
+    def emit_reset(name: str, payload: dict[str, object], *, room: str) -> None:
+        assert name == "graph_reset"
+        assert room == app_id
+        with sessions() as session:
+            assert session.get(WorkflowCrdtUpdate, seq) is None
+        payloads.append(payload)
+
+    monkeypatch.setattr(sio, "emit", emit_reset)
+    result = ExternalWorkflowBindingRepository(sessions=sessions).rebind(
+        context=context,
+        app_id=app_id,
+        node_id="one",
+        target_agent_id=agent_b,
+        expected_hash=expected_hash,
+        include_matching=False,
+        visible_ids=None,
+    )
+    assert [event["epoch"] for event in payloads] == [initial.epoch + 1]
+    with sessions() as session:
+        checkpoint = stored(session, WorkflowCrdtState, app_id)
+        assert checkpoint.base_draft_hash == result.hash
+        graph = export_graph_from_loro_doc(load_loro_doc(checkpoint.snapshot))
+    data = graph["nodes"][0]["data"]
+    assert isinstance(data, dict)
+    binding = data["agent_binding"]
+    assert isinstance(binding, dict)
+    assert binding["agent_id"] == agent_b
