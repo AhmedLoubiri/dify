@@ -54,6 +54,7 @@ import { useRequestErrorDescriber } from '@/service/use-request-error-message'
 import { fetchAllInspectVars } from '@/service/workflow'
 import CandidateNode from './candidate-node'
 import UserCursors from './collaboration/components/user-cursors'
+import { selectCanvasSyncMode } from './collaboration/core/canvas-sync-mode'
 import { collaborationManager } from './collaboration/core/collaboration-manager'
 import CommentManager from './comment-manager'
 import { CommentCursor } from './comment/cursor'
@@ -92,6 +93,7 @@ import CustomNoteNode from './note-node'
 import { CUSTOM_NOTE_NODE } from './note-node/constants'
 import Operator from './operator'
 import Control from './operator/control'
+import { useDraftViewport } from './persistence/draft-viewport'
 import { WorkflowLocalStorageBridge } from './persistence/local-storage-bridge'
 import { WorkflowCanvas } from './shortcuts/workflow-canvas'
 import CustomSimpleNode from './simple-node'
@@ -117,8 +119,8 @@ const edgeTypes = {
 }
 
 type WorkflowDataUpdatePayload = {
-  nodes: Node[]
-  edges: Edge[]
+  nodes?: Node[]
+  edges?: Edge[]
   viewport?: Viewport
   hash?: string
   features?: unknown
@@ -157,6 +159,11 @@ export const Workflow = memo(
     const workflowContainerRef = useRef<HTMLDivElement>(null)
     useWorkflowControlScale(workflowContainerRef)
     const workflowStore = useWorkflowStore()
+    const resource = useAtomValue(editorResourceAtom)
+    const localViewportApp =
+      isCollaborationEnabled && resource.kind === 'app' ? resource.appId : undefined
+    const [savedViewport, saveViewport] = useDraftViewport(localViewportApp)
+    const draftViewport = localViewportApp ? (savedViewport ?? viewport) : viewport
     const reactflow = useReactFlow()
     const { handleViewportUserInteraction } = useWorkflowViewport()
     const store = useStoreApi()
@@ -274,15 +281,25 @@ export const Workflow = memo(
 
     eventEmitter?.useSubscription((v: EventEmitterValue) => {
       if (typeof v === 'object' && v.type === WORKFLOW_DATA_UPDATE) {
+        if (resource.kind === 'app' && collaborationManager.isDraftAccessBlocked(resource.appId))
+          return
         const payload = v.payload as WorkflowDataUpdatePayload
-        setNodes(payload.nodes)
-        collaborativeWorkflow.setNodes(payload.nodes, false)
-        setEdges(payload.edges)
-        workflowStore.setState({ contextMenuTarget: undefined })
+        if (payload.nodes && payload.edges) {
+          setNodes(payload.nodes)
+          collaborativeWorkflow.setNodes(payload.nodes, false)
+          setEdges(payload.edges)
+          workflowStore.setState({ contextMenuTarget: undefined })
+        }
 
         if (payload.viewport) reactflow.setViewport(payload.viewport)
 
-        if (payload.hash) setSyncWorkflowDraftHash(payload.hash, payload)
+        if (payload.hash) {
+          const graph =
+            payload.nodes && payload.edges
+              ? { nodes: payload.nodes, edges: payload.edges }
+              : undefined
+          setSyncWorkflowDraftHash(payload.hash, graph)
+        }
 
         onWorkflowDataUpdate?.(payload)
 
@@ -304,12 +321,10 @@ export const Workflow = memo(
 
       debouncedSyncWorkflowDraft.cancel?.()
 
-      if (isCollaborationEnabled && collaborationManager.canUseLocalDraftFallback()) {
-        syncWorkflowDraftWhenPageClose()
+      if (isCollaborationEnabled) {
+        if (workflowStore.getState().localDraftFallbackActive) syncWorkflowDraftWhenPageClose()
         return
       }
-
-      if (isCollaborationEnabled && !collaborationManager.canFlushGraphOnPageClose()) return
 
       handleSyncWorkflowDraft(true, true, {
         onError: (error) => {
@@ -333,43 +348,30 @@ export const Workflow = memo(
 
     const { handleRefreshWorkflowDraft } = useWorkflowRefreshDraft()
     const handleSyncWorkflowDraftWhenPageClose = useCallback(() => {
+      if (isCollaborationEnabled && !workflowStore.getState().localDraftFallbackActive) return
       if (document.visibilityState === 'hidden') {
-        // Update the local guard synchronously. Waiting for the server's leader
-        // status would leave a window where this hidden tab saves a stale canvas.
-        collaborationManager.emitGraphViewState(false)
         syncWorkflowDraftWhenPageClose()
         return
       }
 
       if (document.visibilityState === 'visible') {
-        collaborationManager.emitGraphViewState(true)
         const { isListening, workflowRunningData } = workflowStore.getState()
-        const status = workflowRunningData?.result?.status
-        // Avoid resetting UI state when user comes back while a run is active or listening for triggers
-        if (isListening || status === WorkflowRunningStatus.Running) return
+        if (isListening || workflowRunningData?.result?.status === WorkflowRunningStatus.Running)
+          return
 
-        // While this tab was hidden the canvas was frozen (rAF paused), but the CRDT doc kept
-        // receiving remote edits. Restore from the CRDT instead of the DB draft — the DB may
-        // hold the stale snapshot this very tab saved while hidden, and re-importing it would
-        // broadcast a rollback to everyone. A trusted CRDT remains authoritative when empty.
-        const collaborationConnected = collaborationManager.isConnected()
-        if (collaborationConnected && !collaborationManager.canRestoreGraphFromCrdt()) return
-
-        if (collaborationConnected) {
-          collaborationManager.refreshGraphSynchronously()
-          setTimeout(() => handleRefreshWorkflowDraft(true), 500)
-        } else {
-          setTimeout(() => handleRefreshWorkflowDraft(), 500)
-        }
+        setTimeout(() => handleRefreshWorkflowDraft(), 500)
       }
-    }, [syncWorkflowDraftWhenPageClose, handleRefreshWorkflowDraft, workflowStore])
+    }, [
+      isCollaborationEnabled,
+      syncWorkflowDraftWhenPageClose,
+      handleRefreshWorkflowDraft,
+      workflowStore,
+    ])
 
-    // Also add beforeunload handler as additional safety net for tab close
     const handleBeforeUnload = useCallback(() => {
-      if (collaborationManager.canRestoreGraphFromCrdt())
-        collaborationManager.refreshGraphSynchronously()
-      syncWorkflowDraftWhenPageClose()
-    }, [syncWorkflowDraftWhenPageClose])
+      if (!isCollaborationEnabled || workflowStore.getState().localDraftFallbackActive)
+        syncWorkflowDraftWhenPageClose()
+    }, [isCollaborationEnabled, syncWorkflowDraftWhenPageClose, workflowStore])
 
     useEffect(() => {
       document.addEventListener('visibilitychange', handleSyncWorkflowDraftWhenPageClose)
@@ -469,7 +471,13 @@ export const Workflow = memo(
     const { isValidConnection } = useWorkflow()
 
     useOnViewportChange({
-      onEnd: () => {
+      onEnd: (nextViewport) => {
+        const state = workflowStore.getState()
+        if (localViewportApp && !state.localDraftFallbackActive) {
+          if (collaborationManager.isConnected() && selectCanvasSyncMode(state) === 'live-edit')
+            saveViewport(nextViewport)
+          return
+        }
         handleSyncWorkflowDraft()
       },
     })
@@ -509,7 +517,6 @@ export const Workflow = memo(
     )
     const dataSourceList = useStore((s) => s.dataSourceList)
     // buildInTools, customTools, workflowTools, mcpTools, dataSourceList
-    const resource = useAtomValue(editorResourceAtom)
     const [isLoadedVars, setIsLoadedVars] = useState(false)
     const [vars, setVars] = useState<VarInInspect[]>([])
     useEffect(() => {
@@ -601,8 +608,8 @@ export const Workflow = memo(
             onMoveStart={(event) => {
               if (event) handleViewportUserInteraction()
             }}
-            defaultViewport={viewport}
-            fitView={!viewport}
+            defaultViewport={draftViewport}
+            fitView={!draftViewport}
             multiSelectionKeyCode={null}
             deleteKeyCode={null}
             nodesDraggable={!nodesReadOnly && controlMode !== ControlMode.Comment}

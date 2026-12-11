@@ -13,6 +13,10 @@ import userEvent from '@testing-library/user-event'
 import { Fragment, useMemo } from 'react'
 import { useStoreApi } from 'reactflow'
 import { renderWorkflowFlowComponent } from '@/app/components/workflow/__tests__/workflow-test-env'
+import {
+  createServerDoc,
+  graphSync,
+} from '@/app/components/workflow/collaboration/core/__tests__/test-collaboration-session'
 import { createSocket } from '@/app/components/workflow/collaboration/core/__tests__/test-socket'
 import {
   CollaborationManager,
@@ -30,6 +34,7 @@ import {
   seedModelProviderQueries,
 } from '@/test/console/model-provider'
 import { createConsoleQueryWrapper } from '@/test/console/query-data'
+import { createDeferred } from '@/test/deferred'
 import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
 import { createNuqsTestRenderer } from '@/test/nuqs-testing'
 import EnvPanel from '../index'
@@ -170,24 +175,41 @@ const collaborationConnections: Array<{
 }> = []
 const collaborationTransports = new Map<string, ReturnType<typeof createSocket>>()
 
-function registerCollaborationTransport(appId: string) {
+function admit(transport: ReturnType<typeof createSocket>, server = createServerDoc()) {
+  transport.receive('graph_sync', graphSync(server))
+  transport.receive('status', { protocolVersion: 2 })
+  transport.acknowledge('user_connect', { msg: 'connected' })
+}
+
+function registerCollaborationTransport(appId: string, server = createServerDoc(), autoAck = true) {
   const transport = createSocket(`socket-${appId}`)
+  if (autoAck) {
+    let seq = 0
+    transport.emit.mockImplementation((event, payload, ack) => {
+      if (event === 'graph_event') {
+        server.import(payload.delta)
+        ack(null, { ok: true, epoch: payload.epoch, seq: ++seq }, 200)
+      }
+      return transport.socket
+    })
+  }
   collaborationTransports.set(appId, transport)
   return transport
 }
 
-async function connectCollaboration(role: 'leader' | 'follower') {
+async function connectCollaboration() {
   const transport = registerCollaborationTransport('app-1')
   const connectionId = await collaborationManager.connect('app-1')
   collaborationConnections.push({ connectionId, manager: collaborationManager })
-  transport.receive('status', { isLeader: role === 'leader' })
+  admit(transport)
   transport.emit.mockClear()
   return transport
 }
 
 async function createRemoteCollaboration(nodes: Node[]) {
   const appId = `remote-${collaborationConnections.length}`
-  const transport = registerCollaborationTransport(appId)
+  const server = createServerDoc(nodes)
+  const transport = registerCollaborationTransport(appId, server)
   const manager = new CollaborationManager()
   let remoteNodes = nodes
   let remoteEdges: Edge[] = []
@@ -205,9 +227,9 @@ async function createRemoteCollaboration(nodes: Node[]) {
   }
   const connectionId = await manager.connect(appId, reactFlowStore)
   collaborationConnections.push({ connectionId, manager })
-  transport.receive('status', { isLeader: true })
+  admit(transport, server)
   transport.emit.mockClear()
-  return { manager, nodes: () => remoteNodes, ...transport }
+  return { server, manager, nodes: () => remoteNodes, ...transport }
 }
 
 function CollaborationConnector() {
@@ -593,7 +615,7 @@ describe('EnvPanel container', () => {
 
   it('adds secret variables and stores only masked values after persistence', async () => {
     const user = userEvent.setup()
-    await connectCollaboration('leader')
+    await connectCollaboration()
     mockFetchWorkflowDraft.mockImplementationOnce(async () => {
       const saved = mockUpdateEnvironmentVariables.mock.calls[0]![0].environmentVariables[0]!
       return {
@@ -728,8 +750,6 @@ describe('EnvPanel container', () => {
 
   it('reconciles referenced nodes when a shared model changes', async () => {
     const user = userEvent.setup()
-    const emit = vi.fn()
-    mockGetSocket.mockReturnValue({ emit })
     mockFetchModelParameterRulesForModel.mockResolvedValue([modelRule])
     const env = oldModelEnv()
     const llmNode = createLLMNode({
@@ -774,9 +794,6 @@ describe('EnvPanel container', () => {
         deletedEnvironmentVariableIds: [],
       },
     })
-    expect(emit).toHaveBeenCalledWith('collaboration_event', {
-      type: 'vars_and_features_update',
-    })
   })
 
   it('persists shared model parameters without rewriting the graph', async () => {
@@ -820,46 +837,60 @@ describe('EnvPanel container', () => {
     expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
   })
 
-  it('persists follower graph edits before asking the leader to sync', async () => {
+  it('waits for graph ACKs and the variable patch before allowing a draft read', async () => {
     const user = userEvent.setup()
     const env = oldModelEnv()
     const llmNode = createLLMNode({ data: { model_selector: ['env', env.name] } })
-    const remote = await createRemoteCollaboration([llmNode])
-    const local = registerCollaborationTransport('app-1')
-    const { getNodes, store } = renderPanel({
+    const server = createServerDoc([llmNode])
+    const local = registerCollaborationTransport('app-1', server, false)
+    const persistence = createDeferred()
+    mockFetchWorkflowDraft.mockImplementation(async () => ({
+      environment_variables: mockUpdateEnvironmentVariables.mock.calls[0]![0].environmentVariables,
+    }))
+    mockUpdateEnvironmentVariables.mockReturnValueOnce(persistence.promise)
+    const { getNodes } = renderPanel({
       collaboration: true,
       nodes: [llmNode],
       initialStoreState: { environmentVariables: [env], envSecrets: {} },
     })
     await waitFor(() => expect(mockConnectSocket).toHaveBeenCalledWith('app-1'))
-    local.receive('status', { isLeader: false })
-    local.receive('graph_update', remote.snapshot())
-    await waitFor(() => expect(collaborationManager.canPersistLocalGraph()).toBe(true))
-    local.emit.mockClear()
-
+    admit(local, server)
     await changeExistingModel(user, env.name)
 
     await waitFor(() =>
-      expect(store.getState().environmentVariables[0]?.value).toEqual(
-        expect.objectContaining({ provider: 'new-provider', name: 'new-model' }),
+      expect(local.emit).toHaveBeenCalledWith(
+        'graph_event',
+        { epoch: 1, delta: expect.any(Uint8Array) },
+        expect.any(Function),
       ),
     )
-    expect(mockUpdateEnvironmentVariables).toHaveBeenCalledWith({
-      appId: 'app-1',
-      environmentVariables: [
-        expect.objectContaining({ value: expect.objectContaining({ name: 'new-model' }) }),
-      ],
-      deletedEnvironmentVariableIds: [],
+    expect(mockUpdateEnvironmentVariables).not.toHaveBeenCalled()
+    const readyToRun = vi.fn()
+    const barrier = collaborationManager.waitForDraftWrites('app-1').then(readyToRun)
+    local.acknowledge('graph_event', { ok: true, epoch: 1, seq: 1 }, 200)
+    await waitFor(() =>
+      expect(mockUpdateEnvironmentVariables).toHaveBeenCalledWith({
+        appId: 'app-1',
+        environmentVariables: [
+          expect.objectContaining({ value: expect.objectContaining({ name: 'new-model' }) }),
+        ],
+        deletedEnvironmentVariableIds: [],
+      }),
+    )
+    expect(readyToRun).not.toHaveBeenCalled()
+
+    await act(async () => {
+      persistence.resolve()
+      await barrier
     })
+    expect(readyToRun).toHaveBeenCalledOnce()
     expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
-    expect(getNodes()[0]?.data.model).toMatchObject({
-      provider: 'new-provider',
-      name: 'new-model',
-    })
-    expect(local.emit).toHaveBeenCalledWith('collaboration_event', {
-      type: 'vars_and_features_update',
-      data: { syncWorkflowDraft: true },
-    })
+    expect(getNodes()[0]?.data.model).toMatchObject({ provider: 'new-provider', name: 'new-model' })
+    expect(local.emit).toHaveBeenCalledWith(
+      'collaboration_event',
+      expect.objectContaining({ type: 'vars_and_features_update' }),
+      expect.any(Function),
+    )
   })
 
   it('reconciles the latest remote node parameters after model rules finish loading', async () => {
@@ -899,17 +930,21 @@ describe('EnvPanel container', () => {
       initialStoreState: { environmentVariables: [env], envSecrets: {} },
     })
     await waitFor(() => expect(mockConnectSocket).toHaveBeenCalledWith('app-1'))
-    local.receive('status', { isLeader: false })
-    local.receive('graph_update', remote.snapshot())
-    await waitFor(() => expect(collaborationManager.canPersistLocalGraph()).toBe(true))
+    admit(local, remote.server)
+    await waitFor(() => expect(collaborationManager.canApplyLocalGraphMutation()).toBe(true))
 
     await openEditVariable(user, env.name)
     await selectModel(user, 'old-model', 'new-model')
     await saveForm(user)
     await waitFor(() => expect(mockFetchModelParameterRulesForModel).toHaveBeenCalledTimes(1))
 
+    const from = remote.server.oplogVersion()
     remote.manager.setNodes(remote.nodes(), [latestNode])
-    local.receive('graph_update', remote.snapshot())
+    local.receive('graph_update', {
+      epoch: 1,
+      seq: 1,
+      delta: remote.server.export({ mode: 'update', from }),
+    })
     await waitFor(() =>
       expect(getNodes()[0]?.data.model.completion_params).toEqual({
         temperature: 0.9,
@@ -928,7 +963,7 @@ describe('EnvPanel container', () => {
     )
   })
 
-  async function attemptFollowerModelEnvSaveFailure(
+  async function attemptCollaborativeModelEnvSaveFailure(
     committed: boolean,
     message: string,
     expectedEnv: ReturnType<typeof oldModelEnv>,
@@ -937,7 +972,7 @@ describe('EnvPanel container', () => {
     const notifyError = vi.spyOn(toast, 'error')
     notifyError.mockClear()
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    await connectCollaboration('follower')
+    await connectCollaboration()
     const env = oldModelEnv()
     mockFetchWorkflowDraft.mockResolvedValue({ environment_variables: [env] })
     mockUpdateEnvironmentVariables.mockImplementationOnce(async (payload) => {
@@ -949,6 +984,7 @@ describe('EnvPanel container', () => {
     })
     const llmNode = createLLMNode({ data: { model_selector: ['env', env.name] } })
     const { store, getNodes } = renderPanel({
+      collaboration: true,
       nodes: [llmNode],
       initialStoreState: { environmentVariables: [env], envSecrets: {} },
     })
@@ -960,11 +996,11 @@ describe('EnvPanel container', () => {
     return { notifyError, getNodes, llmNode }
   }
 
-  it('does not report a follower save failure when the server already committed it', async () => {
+  it('does not report a collaborative save failure when the server already committed it', async () => {
     const savedEnv = oldModelEnv({
       value: { provider: 'new-provider', name: 'new-model', mode: 'chat' },
     })
-    const { notifyError } = await attemptFollowerModelEnvSaveFailure(
+    const { notifyError } = await attemptCollaborativeModelEnvSaveFailure(
       true,
       'Response lost',
       savedEnv,
@@ -973,9 +1009,9 @@ describe('EnvPanel container', () => {
     expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
   })
 
-  it('reports a follower save failure and preserves node data when the server did not commit it', async () => {
+  it('reports a collaborative save failure and preserves node data when the server did not commit it', async () => {
     const message = 'You do not have permission to edit this app.'
-    const { notifyError, getNodes, llmNode } = await attemptFollowerModelEnvSaveFailure(
+    const { notifyError, getNodes, llmNode } = await attemptCollaborativeModelEnvSaveFailure(
       false,
       message,
       oldModelEnv(),
@@ -1105,7 +1141,7 @@ describe('EnvPanel container', () => {
 
   it('keeps model reconciliation when a remote snapshot changes only alias metadata', async () => {
     const user = userEvent.setup()
-    await connectCollaboration('leader')
+    await connectCollaboration()
     const env = oldModelEnv()
     let savedEnv: EnvironmentVariable | undefined
     mockDoSyncWorkflowDraft.mockImplementationOnce(async (_notRefresh, callback, options) => {
@@ -1211,7 +1247,7 @@ describe('EnvPanel container', () => {
     const env = oldModelEnv()
     let persistedEnv = env
     let resolveFirstPersistence!: () => void
-    await connectCollaboration('follower')
+    await connectCollaboration()
     mockFetchWorkflowDraft.mockImplementation(async () => ({
       environment_variables: [persistedEnv],
     }))
@@ -1230,6 +1266,7 @@ describe('EnvPanel container', () => {
         return {}
       })
     const { store } = renderPanel({
+      collaboration: true,
       nodes: [createLLMNode({ data: { model_selector: ['env', env.name] } })],
       initialStoreState: { environmentVariables: [env], envSecrets: {} },
     })
@@ -1268,7 +1305,7 @@ describe('EnvPanel container', () => {
 
   it('preserves a remote update to an untouched alias across queued local saves', async () => {
     const user = userEvent.setup()
-    await connectCollaboration('leader')
+    await connectCollaboration()
     const localEnv = createEnv({
       id: 'env-local',
       name: 'local_value',
@@ -1329,7 +1366,7 @@ describe('EnvPanel container', () => {
 
   it('keeps a newer server value for the same alias after a delayed local response', async () => {
     const user = userEvent.setup()
-    await connectCollaboration('leader')
+    await connectCollaboration()
     const env = createEnv({ value_type: 'string', value: 'initial', description: '' })
     const remoteEnv = { ...env, value: 'newer-server-value', description: 'remote edit' }
     let serverEnv = env

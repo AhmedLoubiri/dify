@@ -419,6 +419,7 @@ def test_convert_to_workflow_should_create_new_app_with_fallback_fields(
         _environment_variables=[],
         _conversation_variables=[],
     )
+    sqlite_session.add(workflow)
     monkeypatch.setattr(converter, "convert_app_model_config_to_workflow", MagicMock(return_value=workflow))
     phase_events: list[str] = []
     event.listen(sqlite_session, "after_commit", lambda _session: phase_events.append("commit"))

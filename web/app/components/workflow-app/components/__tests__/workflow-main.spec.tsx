@@ -11,8 +11,13 @@ import { CollectionType } from '@/app/components/tools/types'
 import WorkflowWithDefaultContext from '@/app/components/workflow'
 import { createStartNode } from '@/app/components/workflow/__tests__/fixtures'
 import { renderWorkflowComponent } from '@/app/components/workflow/__tests__/workflow-test-env'
+import {
+  createServerDoc,
+  graphSync,
+} from '@/app/components/workflow/collaboration/core/__tests__/test-collaboration-session'
 import { createSocket } from '@/app/components/workflow/collaboration/core/__tests__/test-socket'
 import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
+import * as websocketManager from '@/app/components/workflow/collaboration/core/websocket-manager'
 import { DSL_EXPORT_CHECK } from '@/app/components/workflow/constants'
 import { ChatVarType } from '@/app/components/workflow/panel/chat-variable-panel/type'
 import { BlockEnum } from '@/app/components/workflow/types'
@@ -92,8 +97,6 @@ type Manager = typeof collaborationManager
 const events = {
   vars: new Set<Parameters<Manager['onVarsAndFeaturesUpdate']>[0]>(),
   workflow: new Set<Parameters<Manager['onWorkflowUpdate']>[0]>(),
-  sync: new Set<Parameters<Manager['onSyncRequest']>[0]>(),
-  reload: new Set<Parameters<Manager['onGraphReloadRequired']>[0]>(),
   users: new Set<Parameters<Manager['onOnlineUsersUpdate']>[0]>(),
   cursors: new Set<Parameters<Manager['onCursorUpdate']>[0]>(),
   ready: new Set<Parameters<Manager['onGraphReadyChange']>[0]>(),
@@ -120,12 +123,8 @@ beforeEach(() => {
   vi.spyOn(collaborationManager, 'connect').mockResolvedValue('connection-1')
   vi.spyOn(collaborationManager, 'disconnect').mockImplementation(() => {})
   vi.spyOn(collaborationManager, 'isConnected').mockReturnValue(true)
-  vi.spyOn(collaborationManager, 'getIsLeader').mockReturnValue(true)
-  vi.spyOn(collaborationManager, 'canPersistLocalGraph').mockReturnValue(true)
-  vi.spyOn(collaborationManager, 'refreshGraphSynchronously').mockImplementation(() => {})
-  vi.spyOn(collaborationManager, 'replaceGraphFromReactFlow').mockReturnValue(true)
-  vi.spyOn(collaborationManager, 'isGraphReloadCurrent').mockReturnValue(true)
-  vi.spyOn(collaborationManager, 'retryGraphReload').mockImplementation(() => {})
+  vi.spyOn(collaborationManager, 'waitForDraftWrites').mockResolvedValue(undefined)
+  vi.spyOn(collaborationManager, 'resyncDraftIfEpochChanged').mockImplementation(() => {})
   vi.spyOn(collaborationManager, 'onVarsAndFeaturesUpdate').mockImplementation((handler) => {
     events.vars.add(handler)
     return () => {
@@ -136,18 +135,6 @@ beforeEach(() => {
     events.workflow.add(handler)
     return () => {
       events.workflow.delete(handler)
-    }
-  })
-  vi.spyOn(collaborationManager, 'onSyncRequest').mockImplementation((handler) => {
-    events.sync.add(handler)
-    return () => {
-      events.sync.delete(handler)
-    }
-  })
-  vi.spyOn(collaborationManager, 'onGraphReloadRequired').mockImplementation((handler) => {
-    events.reload.add(handler)
-    return () => {
-      events.reload.delete(handler)
     }
   })
   vi.spyOn(collaborationManager, 'onOnlineUsersUpdate').mockImplementation((handler) => {
@@ -287,8 +274,8 @@ function useRealCollaborationTransport() {
     'connect',
     'disconnect',
     'isConnected',
-    'getIsLeader',
-    'canPersistLocalGraph',
+    'waitForDraftWrites',
+    'resyncDraftIfEpochChanged',
     'onGraphReadyChange',
   ] as const)
     vi.mocked(collaborationManager[name]).mockRestore()
@@ -305,73 +292,55 @@ function useRealCollaborationTransport() {
 it.each([
   [401, 'unauthorized', 'workflow.collaboration.joinDenied'],
   [403, 'not_entitled', 'workflow.collaboration.joinDenied'],
-  [503, 'collaboration_unavailable', 'workflow.collaboration.joinUnavailable'],
-] as const)(
-  'shows the join error for a %s response and blocks saving',
-  async (status, message, text) => {
+  [404, 'app_deleted', 'app.appDeleted'],
+] as const)('removes the cached canvas after a %s join response', async (status, message, text) => {
+  const transport = useRealCollaborationTransport()
+  const signIn = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+  onTestFinished(() => signIn.mockRestore())
+  const { store } = await renderMain()
+  await waitFor(() => expect(socketIo).toHaveBeenCalled())
+  expect(screen.getByText('Workflow entry')).toBeInTheDocument()
+  act(() => {
+    transport.receive('connect')
+    transport.acknowledge('user_connect', { msg: message }, status)
+  })
+  expect(screen.getByRole('alert')).toHaveTextContent(text)
+  expect(screen.queryByText('Workflow entry')).not.toBeInTheDocument()
+  expect(store.getState().nodes).toEqual([])
+  expect(api.saveDraft).not.toHaveBeenCalled()
+  expect(signIn).toHaveBeenCalledTimes(status === 401 ? 1 : 0)
+})
+
+it.each([426, 503])(
+  'offers to reload after a %s join response without saving graph data',
+  async (status) => {
     const user = userEvent.setup()
     const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    onTestFinished(() => reload.mockRestore())
+    vi.spyOn(websocketManager, 'isDefaultSocketUrl').mockReturnValue(false)
     const transport = useRealCollaborationTransport()
-    const { store } = await renderMain()
-    const originalNodes = store.getState().nodes
+    await renderMain()
     await waitFor(() => expect(socketIo).toHaveBeenCalled())
     act(() => {
       transport.receive('connect')
-      transport.acknowledge('user_connect', { msg: message }, status)
+      transport.acknowledge(
+        'user_connect',
+        {
+          msg: status === 426 ? 'client_upgrade_required' : 'collaboration_unavailable',
+        },
+        status,
+      )
     })
-    expect(
-      within(screen.getByTestId('collaboration-graph-loading')).getByRole('status'),
-    ).toHaveTextContent(text)
-    expect(collaborationManager.canPersistLocalGraph()).toBe(false)
-    expect(store.getState().nodes).toEqual(originalNodes)
+    expect(screen.getByText('Workflow entry')).toBeInTheDocument()
+    expect(collaborationManager.canApplyLocalGraphMutation()).toBe(false)
     await user.click(screen.getByRole('button', { name: 'workflow.collaboration.reloadPage' }))
     expect(reload).toHaveBeenCalledOnce()
+    expect(api.saveDraft).not.toHaveBeenCalled()
   },
 )
 
-it('keeps an established canvas on join failure without offering to reload it', async () => {
-  const transport = useRealCollaborationTransport()
-  const { store } = await renderMain()
-  const originalNodes = store.getState().nodes
-  await waitFor(() => expect(socketIo).toHaveBeenCalled())
-  act(() => {
-    transport.receive('connect')
-    transport.receive('status', { isLeader: true })
-    transport.acknowledge('user_connect', { msg: 'connected' })
-    collaborationManager.emitCursorMove({ x: 1, y: 2, userId: 'user-1', timestamp: 1 })
-    transport.acknowledge('mouse_move', { msg: 'unauthorized' }, 401)
-    transport.acknowledge('user_connect', { msg: 'not_entitled' }, 403)
-  })
-  expect(screen.getByText('workflow.collaboration.joinUnavailable')).toBeVisible()
-  expect(
-    screen.queryByRole('button', { name: 'workflow.collaboration.reloadPage' }),
-  ).not.toBeInTheDocument()
-  expect(collaborationManager.canPersistLocalGraph()).toBe(false)
-  expect(store.getState().nodes).toEqual(originalNodes)
-})
-
-it('clears a join error after a successful reconnect even when status precedes the acknowledgement', async () => {
-  const transport = useRealCollaborationTransport()
-  await renderMain()
-  await waitFor(() => expect(socketIo).toHaveBeenCalled())
-  act(() => {
-    transport.receive('connect')
-    transport.acknowledge('user_connect', { msg: 'collaboration_unavailable' }, 503)
-  })
-  expect(
-    within(screen.getByTestId('collaboration-graph-loading')).getByRole('status'),
-  ).toHaveTextContent('workflow.collaboration.joinUnavailable')
-  act(() => {
-    transport.receive('disconnect', 'transport close')
-    transport.socket.id = 'socket-app-1-new'
-    transport.receive('connect')
-    transport.receive('status', { isLeader: true })
-    transport.acknowledge('user_connect', { msg: 'connected' })
-  })
-  expect(screen.queryByText('workflow.collaboration.joinUnavailable')).not.toBeInTheDocument()
-})
-
 it('shows synchronization status until the collaborative graph is ready', async () => {
+  vi.spyOn(collaborationManager, 'isGraphReady').mockReturnValue(false)
   await renderMain()
   expect(screen.queryByText('workflow.common.syncingData')).not.toBeInTheDocument()
   await act(async () => {
@@ -385,14 +354,14 @@ it('shows synchronization status until the collaborative graph is ready', async 
 })
 
 // These are incoming collaboration-service events, not callbacks captured from UI components.
-function updateVars(syncWorkflowDraft = false) {
+function updateVars() {
   return Promise.all(
     [...events.vars].map(async (handler) =>
       handler({
         type: 'vars_and_features_update',
         userId: 'peer',
         timestamp: 1,
-        data: { syncWorkflowDraft },
+        data: {},
       }),
     ),
   )
@@ -415,11 +384,6 @@ const modelSnapshot = (name: string) =>
       },
     ],
   })
-const graphRequest = { generation: 2, token: 1, attempt: 0 }
-function reloadGraph() {
-  return Promise.all([...events.reload].map(async (handler) => handler(graphRequest)))
-}
-
 it('does not connect collaboration for a view-only app', async () => {
   await renderMain({ permission_keys: [AppACLPermission.ViewLayout] })
   expect(collaborationManager.connect).not.toHaveBeenCalled()
@@ -475,79 +439,26 @@ it('applies remote features and variables, retains omitted slices, and normalize
   ])
 })
 
-it('saves the trusted graph on a directed request and acknowledges the persisted revision', async () => {
-  await renderMain()
-  const acknowledge = vi.fn()
-  act(() => {
-    events.sync.forEach((handler) => handler({ requestId: 'save-1', acknowledge }))
-  })
-  await waitFor(() =>
-    expect(acknowledge).toHaveBeenCalledWith({ success: true, hash: 'saved-hash', updatedAt: 2 }),
-  )
-  expect(api.saveDraft).toHaveBeenCalledWith(
-    expect.objectContaining({
-      params: { app_id: 'app-1' },
-      body: expect.objectContaining({
-        graph: expect.objectContaining({ nodes: [expect.objectContaining({ id: 'start' })] }),
-      }),
-    }),
-  )
-  expect(collaborationManager.refreshGraphSynchronously).toHaveBeenCalled()
-})
-
-it('replaces the canvas from a workflow update and records its revision', async () => {
-  const { store } = await renderMain({ initialStoreState: { syncWorkflowDraftIsEmpty: true } })
+it('updates metadata after a workflow event while keeping graph updates on the socket', async () => {
+  const { store } = await renderMain()
   api.fetchDraft.mockResolvedValue(
     draft({
-      hash: 'remote-hash',
+      hash: 'committed',
+      crdt_epoch: 5,
       graph: {
-        nodes: [
-          createStartNode({ id: 'remote-start', data: { title: 'Remote entry', variables: [] } }),
-        ],
+        nodes: [createStartNode({ data: { title: 'HTTP snapshot', variables: [] } })],
         edges: [],
-        viewport: { x: 3, y: 4, zoom: 1.2 },
       },
     }),
   )
   await act(async () => {
     await updateWorkflow()
   })
-  // happy-dom does not measure ReactFlow nodes; verify content in the real renderer.
-  expect(await screen.findByText('Remote entry')).toBeInTheDocument()
-  expect(store.getState().syncWorkflowDraftHash).toBe('remote-hash')
-  expect(store.getState().syncWorkflowDraftIsEmpty).toBe(false)
-})
-
-it('records an empty committed graph received from another collaborator', async () => {
-  const { store } = await renderMain({ initialStoreState: { syncWorkflowDraftIsEmpty: false } })
-  api.fetchDraft.mockResolvedValue(
-    draft({ hash: 'empty-remote-hash', graph: { nodes: [], edges: [] } }),
-  )
-
-  await act(async () => {
-    await updateWorkflow()
-  })
-
-  expect(store.getState()).toMatchObject({
-    syncWorkflowDraftHash: 'empty-remote-hash',
-    syncWorkflowDraftIsEmpty: true,
-  })
-})
-
-it('saves newly applied features when a follower requests synchronization', async () => {
-  const { store } = await renderMain()
-  api.fetchDraft.mockResolvedValue(modelSnapshot('latest-model'))
-  await act(async () => {
-    await updateVars(true)
-  })
-  expect(store.getState().environmentVariables).toMatchObject([{ value: { name: 'latest-model' } }])
-  expect(api.saveDraft).toHaveBeenCalledWith(
-    expect.objectContaining({
-      body: expect.objectContaining({
-        features: expect.objectContaining({ opening_statement: 'latest-model' }),
-      }),
-    }),
-  )
+  expect(collaborationManager.resyncDraftIfEpochChanged).toHaveBeenCalledWith('app-1', 5)
+  expect(store.getState().syncWorkflowDraftHash).toBe('committed')
+  expect(screen.queryByText('HTTP snapshot')).not.toBeInTheDocument()
+  expect(screen.getByText('Workflow entry')).toBeInTheDocument()
+  expect(api.saveDraft).not.toHaveBeenCalled()
 })
 
 it('ignores an older environment refresh that resolves after the latest update', async () => {
@@ -555,32 +466,29 @@ it('ignores an older environment refresh that resolves after the latest update',
   const second = createDeferred<FetchWorkflowDraftResponse>()
   api.fetchDraft.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
   const { store } = await renderMain()
-  const older = updateVars(true)
+  const older = updateVars()
   const newer = updateVars()
   await act(async () => {
     second.resolve(modelSnapshot('latest-model'))
     await newer
   })
   expect(store.getState().environmentVariables).toMatchObject([{ value: { name: 'latest-model' } }])
-  expect(api.saveDraft).toHaveBeenCalledOnce()
+  expect(api.saveDraft).not.toHaveBeenCalled()
   await act(async () => {
     first.resolve(modelSnapshot('stale-model'))
     await older
   })
   expect(store.getState().environmentVariables).toMatchObject([{ value: { name: 'latest-model' } }])
-  expect(api.saveDraft).toHaveBeenCalledOnce()
+  expect(api.saveDraft).not.toHaveBeenCalled()
 })
 
 async function startTwoEnvironmentRefreshes() {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const first = createDeferred<FetchWorkflowDraftResponse>()
   const second = createDeferred<FetchWorkflowDraftResponse>()
-  api.fetchDraft
-    .mockReturnValueOnce(first.promise)
-    .mockReturnValueOnce(second.promise)
-    .mockRejectedValueOnce(new Error('Retry failed'))
+  api.fetchDraft.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
   const { store } = await renderMain()
-  const older = updateVars(true)
+  const older = updateVars()
   const newer = updateVars()
   return { store, first, second, older, newer }
 }
@@ -599,7 +507,7 @@ it('recovers the latest successful snapshot when it resolves before a newer refr
   expect(store.getState().environmentVariables).toMatchObject([
     { value: { name: 'recovered-model' } },
   ])
-  expect(api.saveDraft).toHaveBeenCalledOnce()
+  expect(api.saveDraft).not.toHaveBeenCalled()
 })
 
 it('recovers the latest successful snapshot when it resolves after a newer refresh fails', async () => {
@@ -615,123 +523,41 @@ it('recovers the latest successful snapshot when it resolves after a newer refre
   expect(store.getState().environmentVariables).toMatchObject([
     { value: { name: 'recovered-model' } },
   ])
-  expect(api.saveDraft).toHaveBeenCalledOnce()
-})
-
-it('applies an older slow retry after newer refresh attempts fail', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {})
-  const { store } = await renderMain()
-  await act(async () => {
-    await updateVars()
-  })
-  const retry = createDeferred<FetchWorkflowDraftResponse>()
-  api.fetchDraft
-    .mockReset()
-    .mockRejectedValueOnce(new Error('Older refresh failed'))
-    .mockReturnValueOnce(retry.promise)
-    .mockRejectedValueOnce(new Error('Newer refresh failed'))
-    .mockRejectedValueOnce(new Error('Newer retry failed'))
-  const older = updateVars(true)
-  await waitFor(() => expect(api.fetchDraft).toHaveBeenCalledTimes(2))
-  await act(async () => {
-    await updateVars()
-  })
-  expect(store.getState().environmentVariables).toEqual([])
-  await act(async () => {
-    retry.resolve(modelSnapshot('slow-retry'))
-    await older
-  })
-  expect(store.getState().environmentVariables).toMatchObject([{ value: { name: 'slow-retry' } }])
-  expect(api.saveDraft).toHaveBeenCalledOnce()
-})
-
-it('retries an outstanding follower save on the next update after persistence fails', async () => {
-  await renderMain()
-  api.fetchDraft.mockResolvedValue(modelSnapshot('latest-model'))
-  api.saveDraft.mockRejectedValueOnce(new Error('Save failed'))
-  await act(async () => {
-    await updateVars(true)
-  })
-  expect(api.saveDraft).toHaveBeenCalledOnce()
-  await act(async () => {
-    await updateVars()
-  })
-  expect(api.saveDraft).toHaveBeenCalledTimes(2)
-})
-
-it('reloads the authoritative HTTP graph before replacing the reconnected document', async () => {
-  await renderMain()
-  const response = createDeferred<FetchWorkflowDraftResponse>()
-  api.fetchDraft.mockReturnValueOnce(response.promise)
-  let reload: ReturnType<typeof reloadGraph>
-  act(() => {
-    reload = reloadGraph()
-  })
-  expect(collaborationManager.replaceGraphFromReactFlow).not.toHaveBeenCalled()
-  await act(async () => {
-    response.resolve(
-      draft({
-        graph: {
-          nodes: [createStartNode({ data: { title: 'Reloaded entry', variables: [] } })],
-          edges: [],
-        },
-      }),
-    )
-    await reload
-  })
-  expect(await screen.findByText('Reloaded entry')).toBeInTheDocument()
-  expect(collaborationManager.replaceGraphFromReactFlow).toHaveBeenCalledExactlyOnceWith(
-    graphRequest,
-  )
-})
-
-it('rejects a directed save while the collaborative graph is untrusted', async () => {
-  vi.mocked(collaborationManager.canPersistLocalGraph).mockReturnValue(false)
-  await renderMain()
-  const acknowledge = vi.fn()
-  act(() => {
-    events.sync.forEach((handler) => handler({ requestId: 'untrusted', acknowledge }))
-  })
-  expect(acknowledge).toHaveBeenCalledWith({
-    success: false,
-    error: 'Collaborative graph is not ready to save.',
-  })
-  expect(collaborationManager.refreshGraphSynchronously).not.toHaveBeenCalled()
   expect(api.saveDraft).not.toHaveBeenCalled()
 })
 
-it('retries a graph reload after a transient HTTP failure', async () => {
-  await renderMain()
-  api.fetchDraft.mockRejectedValueOnce(new Error('Fetch failed'))
-  vi.useFakeTimers()
-  try {
-    await act(async () => {
-      await reloadGraph()
-    })
-    expect(collaborationManager.retryGraphReload).not.toHaveBeenCalled()
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000)
-    })
-    expect(collaborationManager.retryGraphReload).toHaveBeenCalledExactlyOnceWith(graphRequest)
-  } finally {
-    vi.useRealTimers()
-  }
-})
-
-it('restores a local start placeholder when a remote workflow graph is empty', async () => {
+it('updates the draft revision from the room and shows a local placeholder after a reset', async () => {
+  const transport = useRealCollaborationTransport()
   const { store } = await renderMain()
-  api.fetchDraft.mockResolvedValue(draft({ graph: { nodes: [], edges: [] } }))
-  await act(async () => {
-    await updateWorkflow()
+  await waitFor(() => expect(socketIo).toHaveBeenCalled())
+  const server = createServerDoc(initialNodes)
+  act(() => {
+    transport.receive('connect')
+    transport.receive('graph_sync', graphSync(server))
+    transport.receive('status', { protocolVersion: 2 })
+    transport.acknowledge('user_connect', { msg: 'connected' })
+    transport.receive('draft_saved', { epoch: 1, seq: 3, hash: 'saved', updatedAt: 123 })
   })
-  await waitFor(() =>
-    expect(store.getState().nodes).toEqual([
-      expect.objectContaining({
-        data: expect.objectContaining({ type: BlockEnum.StartPlaceholder }),
-      }),
-    ]),
+  expect(store.getState()).toMatchObject({ syncWorkflowDraftHash: 'saved', draftUpdatedAt: 123000 })
+
+  api.fetchDraft.mockResolvedValue(
+    draft({
+      hash: 'reset',
+      graph: { nodes: [], edges: [] },
+      crdt_epoch: 2,
+    }),
   )
+  act(() => {
+    transport.receive('graph_reset', {
+      epoch: 2,
+      snapshot: createServerDoc().export({ mode: 'snapshot' }),
+      hash: 'reset',
+      updatedAt: 125,
+    })
+  })
   expect(await screen.findByText('workflow.blocks.start-placeholder')).toBeInTheDocument()
+  expect(store.getState()).toMatchObject({ syncWorkflowDraftHash: 'reset', draftUpdatedAt: 125000 })
+  expect(api.saveDraft).not.toHaveBeenCalled()
 })
 
 it('renders the collaborator roster and remote cursor, then disconnects on unmount', async () => {

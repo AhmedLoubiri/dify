@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
+import { createCollaborationTestEnvironment } from '@/app/components/workflow/collaboration/core/__tests__/test-collaboration-session'
+import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import { DSL_EXPORT_CHECK } from '@/app/components/workflow/constants'
 import { renderEditorHook as renderHook } from '@/app/components/workflow/editor-resource/__tests__/render'
 import { useEventEmitterContextContext } from '@/context/event-emitter'
@@ -66,9 +68,13 @@ vi.mock('../use-nodes-sync-draft', () => ({
 
 vi.mock('@/service/console', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/service/console')>()
-  const { withConsoleResponses } = await import('@/test/console/service-responses')
+  const { withConsoleClientResponses, withConsoleResponses } =
+    await import('@/test/console/service-responses')
   return {
     ...actual,
+    consoleClient: withConsoleClientResponses(actual.consoleClient, {
+      'apps.byAppId.export.get': (...args: unknown[]) => mockExportAppConfig(...args),
+    }),
     consoleQuery: withConsoleResponses(actual.consoleQuery, {
       'apps.byAppId.export.get': (...args: unknown[]) => mockExportAppConfig(...args),
       'apps.byAppId.workflows.draft.environmentVariables.get': (...args: unknown[]) =>
@@ -159,6 +165,34 @@ describe('useDSLByCanEdit', () => {
     expect(mockDownloadBlob).not.toHaveBeenCalled()
     expect(toastMocks.call).toHaveBeenCalledTimes(1)
     expect(toastMocks.call).toHaveBeenCalledWith({ type: 'error', message: 'app.exportFailed' })
+  })
+
+  it('cancels an in-flight DSL download when the editor loses access', async () => {
+    const environment = createCollaborationTestEnvironment()
+    environment.setup()
+    onTestFinished(environment.cleanup)
+    const { receive } = await environment.createSession({
+      manager: collaborationManager,
+      appId: 'app-1',
+    })
+    const response = createDeferred<{ data: string }>()
+    mockDoSyncWorkflowDraft.mockResolvedValue({ hash: 'saved', updatedAt: 10 })
+    mockExportAppConfig.mockReturnValue(response.promise)
+    const { result } = renderHook(() => useDSLByCanEdit(true), {
+      resource: { kind: 'app', appId: 'app-1', mode: 'workflow', collaborationEnabled: true },
+      wrapper,
+    })
+    let download: Promise<boolean>
+    act(() => {
+      download = result.current.handleExportDSL()
+    })
+    await waitFor(() => expect(mockExportAppConfig).toHaveBeenCalledOnce())
+    receive('access_revoked', { workflow_id: 'app-1' })
+    await act(async () => {
+      response.resolve({ data: 'yaml-content' })
+      await expect(download).resolves.toBe(false)
+    })
+    expect(mockDownloadBlob).not.toHaveBeenCalled()
   })
 
   it('shows the translated reason when the draft sync before export fails', async () => {

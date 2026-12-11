@@ -35,7 +35,7 @@ it('imports the Python snapshot and version with the same layout as the collabor
   const doc = load(fromBase64(golden.python.snapshot))
   const session = await createSession()
   session.manager.setGraph(graph.nodes as Node[], graph.edges as Edge[])
-  const frontend = load(session.snapshot())
+  const frontend = load(session.server.export({ mode: 'snapshot' }))
 
   const raw = doc.toJSON()
   expect(raw).toEqual(frontend.toJSON())

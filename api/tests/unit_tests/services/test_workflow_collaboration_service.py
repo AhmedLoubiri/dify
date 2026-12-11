@@ -36,6 +36,12 @@ from tests.helpers.unit.services.workflow_collaboration_fixtures import RedisSta
 ServiceFixture = tuple[WorkflowCollaborationService, WorkflowCollaborationRepository, Mock]
 
 
+@pytest.fixture(autouse=True)
+def _legacy_collaboration(config_overrides: Callable[..., None]) -> None:
+    """Exercise the rollback protocol for leader election, relays, and page resume."""
+    config_overrides(WORKFLOW_COLLABORATION_V2_ENABLED=False)
+
+
 @pytest.fixture
 def collaboration_redis(
     redis_transport: tuple[RedisClientWrapper, MagicMock], monkeypatch: pytest.MonkeyPatch

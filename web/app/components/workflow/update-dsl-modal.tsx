@@ -63,24 +63,24 @@ function UpdateDSLModal({
 
   const handleWorkflowUpdate = useCallback(
     async (app_id: string) => {
-      const { graph, features, hash, conversation_variables, environment_variables } =
+      const { graph, features, hash, conversation_variables, environment_variables, crdt_epoch } =
         await fetchAppWorkflowDraft(app_id)
+      if (collaborationManager.isDraftAccessBlocked(app_id)) return
 
       const { nodes, edges, viewport } = graph
-      const importedNodes = initialNodes(nodes, edges)
-      const importedEdges = initialEdges(edges, nodes)
-      if (
-        collaborationManager.isConnected() &&
-        !collaborationManager.replaceGraphFromCommittedDraft(app_id, importedNodes, importedEdges)
-      )
-        throw new Error('Collaborative graph is not ready to apply the imported draft.')
+      const serverDraft = collaborationManager.usesServerDraft(app_id)
+      if (serverDraft) collaborationManager.resyncDraftIfEpochChanged(app_id, crdt_epoch)
 
       eventEmitter?.emit({
         type: WORKFLOW_DATA_UPDATE,
         payload: {
-          nodes: importedNodes,
-          edges: importedEdges,
-          viewport,
+          ...(serverDraft
+            ? {}
+            : {
+                nodes: initialNodes(nodes, edges),
+                edges: initialEdges(edges, nodes),
+                viewport,
+              }),
           features: normalizeWorkflowFeatures(features),
           hash,
           conversation_variables: conversation_variables || [],

@@ -14,8 +14,7 @@ afterEach(cleanup)
 
 const createReplicas = async (node: Node) => {
   const a = await createSession({ nodes: [node] })
-  const b = await createSession({ role: 'follower' })
-  b.receive('graph_update', a.snapshot())
+  const b = await createSession({ server: a.server })
   a.emit.mockClear()
   b.emit.mockClear()
   const exchange = () => {
@@ -24,8 +23,8 @@ const createReplicas = async (node: Node) => {
     const updatesB = b.emit.mock.calls.filter(([event]) => event === 'graph_event')
     expect(updatesA.length).toBeGreaterThan(0)
     expect(updatesB.length).toBeGreaterThan(0)
-    for (const [, payload] of updatesA) b.receive('graph_update', payload)
-    for (const [, payload] of updatesB) a.receive('graph_update', payload)
+    updatesA.forEach(([, payload], seq) => b.receive('graph_update', { ...payload, seq }))
+    updatesB.forEach(([, payload], seq) => a.receive('graph_update', { ...payload, seq }))
     expect(b.manager.getNodes()).toEqual(a.manager.getNodes())
   }
   return { a: a.manager, b: b.manager, exchange }

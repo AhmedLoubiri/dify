@@ -6,7 +6,7 @@ import type {
   OnlineUser,
 } from '../types/collaboration'
 import { useAtomValue } from 'jotai'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { editorCollaborationEnabledAtom } from '@/app/components/workflow/editor-resource/state'
 import { collaborationManager } from '../core/collaboration-manager'
 import { CursorService } from '../services/cursor-service'
@@ -16,23 +16,23 @@ type CollaborationViewState = {
   onlineUsers: OnlineUser[]
   cursors: Record<string, CursorPosition>
   nodePanelPresence: NodePanelPresenceMap
-  isLeader: boolean
 }
 
-type ReactFlowStore = NonNullable<Parameters<typeof collaborationManager.connect>[1]>
+type ConnectionParams = Parameters<typeof collaborationManager.connect>
 
 const initialState: CollaborationViewState = {
   isConnected: false,
   onlineUsers: [],
   cursors: {},
   nodePanelPresence: {},
-  isLeader: false,
 }
 
 export function useCollaboration(
   appId: string | undefined,
   canEdit: boolean,
-  reactFlowStore?: ReactFlowStore,
+  reactFlowStore?: ConnectionParams[1],
+  workflowStore?: ConnectionParams[2],
+  bootstrap?: ConnectionParams[3],
 ) {
   const [state, setState] = useState<CollaborationViewState>(initialState)
 
@@ -51,11 +51,16 @@ export function useCollaboration(
     let connectionId: string | null = null
     let isUnmounted = false
 
-    if (!cursorServiceRef.current) cursorServiceRef.current = new CursorService()
+    if (reactFlowStore && !cursorServiceRef.current) cursorServiceRef.current = new CursorService()
 
     const initCollaboration = async () => {
       try {
-        const id = await collaborationManager.connect(appId, reactFlowStore)
+        const id = await collaborationManager.connect(
+          appId,
+          reactFlowStore,
+          workflowStore,
+          bootstrap,
+        )
         if (isUnmounted) {
           collaborationManager.disconnect(id)
           return
@@ -66,8 +71,6 @@ export function useCollaboration(
         console.error('Failed to initialize collaboration:', error)
       }
     }
-
-    initCollaboration()
 
     const unsubscribeStateChange = collaborationManager.onStateChange(
       (newState: Partial<CollaborationState>) => {
@@ -97,9 +100,7 @@ export function useCollaboration(
       },
     )
 
-    const unsubscribeLeaderChange = collaborationManager.onLeaderChange((isLeader: boolean) => {
-      setState((prev) => ({ ...prev, isLeader }))
-    })
+    if (reactFlowStore) void initCollaboration()
 
     return () => {
       isUnmounted = true
@@ -107,50 +108,45 @@ export function useCollaboration(
       unsubscribeCursors()
       unsubscribeUsers()
       unsubscribeNodePanelPresence()
-      unsubscribeLeaderChange()
       cursorServiceRef.current?.stopTracking()
       if (connectionId) collaborationManager.disconnect(connectionId)
     }
-  }, [appId, canEdit, reactFlowStore, isCollaborationEnabled])
+  }, [appId, bootstrap, canEdit, reactFlowStore, workflowStore, isCollaborationEnabled])
 
-  const prevIsConnected = useRef(false)
+  const prevIsConnectedRef = useRef(false)
   useEffect(() => {
-    if (prevIsConnected.current && !state.isConnected) {
+    if (prevIsConnectedRef.current && !state.isConnected) {
       const reason = lastDisconnectReasonRef.current
       if (reason) console.warn('WebSocket disconnected:', reason)
       else console.warn('WebSocket disconnected.')
     }
-    prevIsConnected.current = state.isConnected || false
+    prevIsConnectedRef.current = state.isConnected || false
   }, [state.isConnected])
 
-  const startCursorTracking = (
-    containerRef: React.RefObject<HTMLElement>,
-    reactFlowInstance?: ReactFlowInstance,
-  ) => {
-    if (!isCollaborationEnabled || !canEdit || !cursorServiceRef.current) return
+  const startCursorTracking = useCallback(
+    (containerRef: React.RefObject<HTMLElement>, reactFlowInstance?: ReactFlowInstance) => {
+      if (!isCollaborationEnabled || !canEdit) return
 
-    if (cursorServiceRef.current) {
-      cursorServiceRef.current.startTracking(
+      cursorServiceRef.current?.startTracking(
         containerRef,
         (position) => {
           collaborationManager.emitCursorMove(position)
         },
         reactFlowInstance,
       )
-    }
-  }
+    },
+    [canEdit, isCollaborationEnabled],
+  )
 
-  const stopCursorTracking = () => {
+  const stopCursorTracking = useCallback(() => {
     cursorServiceRef.current?.stopTracking()
-  }
+  }, [])
 
   const result = {
     isConnected: state.isConnected || false,
     onlineUsers: state.onlineUsers || [],
     cursors: state.cursors || {},
     nodePanelPresence: state.nodePanelPresence || {},
-    isLeader: state.isLeader || false,
-    leaderId: collaborationManager.getLeaderId(),
     isEnabled: isCollaborationEnabled && canEdit,
     startCursorTracking,
     stopCursorTracking,

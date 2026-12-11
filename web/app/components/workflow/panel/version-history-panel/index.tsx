@@ -105,8 +105,7 @@ export const VersionHistoryPanel = ({ latestVersionId }: VersionHistoryPanelProp
     }),
   )
 
-  // Showing the draft inside the history session loads the backup but keeps it, so the draft can be
-  // shown again after previewing or deleting another version. Leaving history clears it.
+  // Keep the draft viewport and panel state while the version picker is open.
   const showBackupDraft = useCallback(() => {
     const { backupDraft } = workflowStore.getState()
     handleLoadBackupDraft()
@@ -281,11 +280,8 @@ export const VersionHistoryPanel = ({ latestVersionId }: VersionHistoryPanelProp
       try {
         await restoreWorkflow(item.id)
         setCurrentVersion(item)
-        workflowStore.setState({ isRestoring: false })
-        workflowStore.setState({ backupDraft: undefined })
-        if (resource.kind === 'app' && resource.collaborationEnabled)
-          handleRefreshWorkflowDraft(false, { resetCollaborativeGraph: true })
-        else handleRefreshWorkflowDraft()
+        workflowStore.setState({ isRestoring: false, backupDraft: undefined })
+        handleRefreshWorkflowDraft()
         toast.success(
           t(($) => $['versionHistory.action.restoreSuccess'], { ns: 'workflowHistory' }),
         )
@@ -310,7 +306,6 @@ export const VersionHistoryPanel = ({ latestVersionId }: VersionHistoryPanelProp
       setCurrentVersion,
       workflowStore,
       handleRefreshWorkflowDraft,
-      resource,
       t,
       deleteAllInspectVars,
       invalidAllLastRun,

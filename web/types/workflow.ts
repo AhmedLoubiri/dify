@@ -137,6 +137,8 @@ type VersionEnvironment = {
 }
 
 export type FetchWorkflowDraftResponse = {
+  crdt_epoch?: number | null
+  crdt_version_vector?: string | null
   id: string
   graph: {
     nodes: Node[]

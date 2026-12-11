@@ -45,7 +45,16 @@ it('shows a pair of Loro history buttons after the collaborative draft session s
   await expect.element(separator).toBeInTheDocument()
 
   connectionId = await collaborationManager.connect(resource.appId)
-  transport.receive('status', { isLeader: true })
+  const { LoroDoc } = await import('loro-crdt')
+  const server = new LoroDoc()
+  transport.receive('graph_sync', {
+    resetRequired: true,
+    epoch: 1,
+    seq: 0,
+    snapshot: server.export({ mode: 'snapshot' }),
+    serverVersion: server.oplogVersion().encode(),
+  })
+  transport.receive('status', { protocolVersion: 2 })
   transport.acknowledge('user_connect', { msg: 'connected' })
   await expect.element(history).not.toBeInTheDocument()
   await expect.element(separator).not.toBeInTheDocument()

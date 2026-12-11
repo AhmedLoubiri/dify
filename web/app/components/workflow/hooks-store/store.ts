@@ -44,7 +44,7 @@ export type SyncDraftResult = {
 
 export type SyncDraftOptions = {
   environmentVariablePatch?: EnvironmentVariablePatch
-  forceLocal?: boolean
+  confirmPersistence?: boolean
 }
 
 export type WorkflowAccessControl = {
@@ -73,7 +73,7 @@ type CommonHooksFnMap = {
   syncWorkflowDraftWhenPageClose: () => void
   handleRefreshWorkflowDraft: (
     notUpdateCanvas?: boolean,
-    options?: { resetCollaborativeGraph?: boolean },
+    options?: { preserveViewport?: boolean },
   ) => void
   handleBackupDraft: () => void
   handleLoadBackupDraft: () => void

@@ -1,8 +1,11 @@
 import type { Node } from '@/app/components/workflow/types'
 import { safe } from '@orpc/client'
 import { consoleClient } from '@/service/console'
-import { asRecord } from '../model'
-import { isExternalAgentWorkflowBinding, isExternalAgentWorkflowPreviewData } from './types'
+import { asRecord } from './external-agent/model'
+import {
+  isExternalAgentWorkflowBinding,
+  isExternalAgentWorkflowPreviewData,
+} from './external-agent/workflow-preview/types'
 
 export async function hydratePendingExternalAgentBindings(
   appId: string,

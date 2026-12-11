@@ -55,7 +55,7 @@ def collaboration_server(
     config_overrides: Callable[..., None],
 ) -> Iterator[tuple[socketio.Server, WorkflowCollaborationMetrics, InMemoryMetricReader]]:
     """Initialize app-owned metrics for registered handlers while replacing only transports and metric export."""
-    config_overrides(ENABLE_OTEL=True)
+    config_overrides(ENABLE_OTEL=True, WORKFLOW_COLLABORATION_V2_ENABLED=False)
     app = Flask(__name__)
     server = workflow.sio
     manager = socketio.Manager()

@@ -969,6 +969,7 @@ def test_chat_dsl_import_preserves_valid_feature_fields(sqlite_session: Session)
 
 
 def test_create_or_update_app_removes_imported_workflow_viewport(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("services.app_dsl_service.ensure_draft_projected", Mock())
     session = cast(Session, SimpleNamespace(add=Mock(), flush=Mock(), get=Mock()))
     service = AppDslService(session=session)
     app = SimpleNamespace(
@@ -1008,6 +1009,7 @@ def test_create_or_update_app_removes_imported_workflow_viewport(monkeypatch: py
 
 
 def test_create_or_update_app_forwards_imported_agent_purge_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("services.app_dsl_service.ensure_draft_projected", Mock())
     session = cast(Session, SimpleNamespace(add=Mock(), flush=Mock(), commit=Mock(), get=Mock()))
     service = AppDslService(session=session)
     app = SimpleNamespace(
@@ -1625,6 +1627,7 @@ def _workflow_draft(app: App) -> Workflow:
 def _guarded_overwrite(
     monkeypatch: pytest.MonkeyPatch, session: Session, *, draft: Workflow | None
 ) -> tuple[AppDslService, _DraftWorkflowService, Callable[[str], App]]:
+    monkeypatch.setattr("services.app_dsl_service.ensure_draft_projected", Mock())
     service = AppDslService(session=session)
     workflow_service = _DraftWorkflowService(draft=draft)
     monkeypatch.setattr("services.app_dsl_service.WorkflowService", lambda: workflow_service)

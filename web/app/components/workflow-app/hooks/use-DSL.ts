@@ -5,6 +5,7 @@ import { useAtomValue } from 'jotai'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { exportAppDslFile } from '@/app/components/app/use-export-app-dsl'
+import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import { DSL_EXPORT_CHECK } from '@/app/components/workflow/constants'
 import { workflowAppIdentityAtom } from '@/app/components/workflow/editor-resource/state'
 import { toast } from '@/app/notifications'
@@ -32,18 +33,18 @@ const useDSLBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
   const { mutateAsync: exportWorkflow, isPending: isExporting } = useMutation({
     meta: { errorToast: false },
     mutationFn: async ({ include, workflowId }: { include: boolean; workflowId?: string }) => {
-      if (!appDetail) return false
+      if (!appDetail || collaborationManager.isDraftAccessBlocked(appId)) return false
 
       if (!workflowId) {
         let syncFailed = false
         let syncError: unknown
-        await doSyncWorkflowDraft(undefined, {
+        const saved = await doSyncWorkflowDraft(undefined, {
           onError: (error) => {
             syncFailed = true
             syncError = error
           },
         })
-        if (syncFailed) {
+        if (syncFailed || (!saved && collaborationManager.usesServerDraft(appId))) {
           toast.error(
             describeRequestError(
               syncError,
@@ -54,13 +55,30 @@ const useDSLBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
         }
       }
 
-      await exportAppDslFile(queryClient, {
-        appId: appDetail.id,
-        appName: appDetail.name,
-        includeSecret: include,
-        workflowId,
-      })
-      return true
+      if (collaborationManager.isDraftAccessBlocked(appId)) return false
+      const controller = collaborationManager.usesServerDraft(appId)
+        ? new AbortController()
+        : undefined
+      const unsubscribe =
+        controller &&
+        collaborationManager.onJoinFailure(() => {
+          if (collaborationManager.isDraftAccessBlocked(appId)) controller.abort()
+        })
+      try {
+        await exportAppDslFile(queryClient, {
+          appId: appDetail.id,
+          appName: appDetail.name,
+          includeSecret: include,
+          workflowId,
+          signal: controller?.signal,
+        })
+        return true
+      } catch (error) {
+        if (controller?.signal.aborted) return false
+        throw error
+      } finally {
+        unsubscribe?.()
+      }
     },
   })
 
@@ -82,7 +100,7 @@ const useDSLBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
   )
 
   const exportCheck = useCallback(async () => {
-    if (!appDetail) return
+    if (!appDetail || collaborationManager.isDraftAccessBlocked(appId)) return
     try {
       const { items } = await queryClient.query(
         consoleQuery.apps.byAppId.workflows.draft.environmentVariables.get.queryOptions({
@@ -90,6 +108,7 @@ const useDSLBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
           meta: { errorToast: false },
         }),
       )
+      if (collaborationManager.isDraftAccessBlocked(appId)) return
       const list = items.filter((env) => env.value_type === 'secret')
       if (list.length === 0) {
         await handleExportDSL()
@@ -109,7 +128,7 @@ const useDSLBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
         },
       )
     }
-  }, [appDetail, eventEmitter, handleExportDSL, queryClient, t])
+  }, [appDetail, appId, eventEmitter, handleExportDSL, queryClient, t])
 
   return {
     exportCheck,

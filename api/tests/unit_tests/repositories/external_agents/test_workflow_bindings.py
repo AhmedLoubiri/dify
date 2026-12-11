@@ -219,6 +219,8 @@ def test_app_copy_and_yaml_export_keep_external_references_portable(
         sync_external_bindings(session=session, workflow=workflow, account_id=context.account_id)
         original_epoch = session.scalars(select(WorkflowAgentNodeBinding.binding_epoch)).one()
         assert isinstance(original_epoch, str)
+    with sessions() as session:
+        workflow = stored(session, Workflow, workflow_id)
         exported: dict[str, object] = {}
         dependencies = AppDslService._append_workflow_export_data(
             export_data=exported,

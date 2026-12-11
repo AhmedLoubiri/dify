@@ -1,13 +1,11 @@
 import type { Features as FeaturesData } from '@/app/components/base/features/types'
 import type { WorkflowProps } from '@/app/components/workflow'
-import type {
-  CollaborationUpdate,
-  JoinFailure,
-} from '@/app/components/workflow/collaboration/types/collaboration'
+import type { JoinFailure } from '@/app/components/workflow/collaboration/types/collaboration'
 import type { Shape as HooksStoreShape } from '@/app/components/workflow/hooks-store/store'
 import type { FetchWorkflowDraftResponse } from '@/types/workflow'
 import { Button } from '@langgenius/dify-ui/button'
 import { cn } from '@langgenius/dify-ui/cn'
+import { ORPCError } from '@orpc/client'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import dynamic from 'next/dynamic'
@@ -21,17 +19,17 @@ import {
   useWorkflowAppSelector,
   useWorkflowAppStore as useWorkflowStore,
 } from '@/app/components/workflow-app/store/workflow'
+import { selectCanvasSyncMode } from '@/app/components/workflow/collaboration/core/canvas-sync-mode'
 import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import { useCollaboration } from '@/app/components/workflow/collaboration/hooks/use-collaboration'
 import { workflowAppIdentityAtom } from '@/app/components/workflow/editor-resource/state'
 import { HooksStoreContextProvider } from '@/app/components/workflow/hooks-store/provider'
 import { useSetWorkflowVarsWithValue } from '@/app/components/workflow/hooks/use-fetch-workflow-inspect-vars'
 import { useInspectVarsCrudCommon as useInspectVarsCrud } from '@/app/components/workflow/hooks/use-inspect-vars-crud-common'
-import { useWorkflowUpdate } from '@/app/components/workflow/hooks/use-workflow-update'
 import { useWorkflowNodeCatalog } from '@/app/components/workflow/node-catalog'
 import HumanInputMigrationProvider from '@/app/components/workflow/nodes/human-input-v2/migration/provider'
 import { useStore } from '@/app/components/workflow/store/workflow'
-import { SupportUploadFileTypes } from '@/app/components/workflow/types'
+import { BlockEnum, SupportUploadFileTypes } from '@/app/components/workflow/types'
 import { workspacePermissionKeysAtom } from '@/context/permission-state'
 import { currentWorkspaceIdAtom } from '@/context/workspace-state'
 import { userProfileQueryOptions } from '@/features/account-profile/client'
@@ -42,6 +40,7 @@ import { useDifyBuilderViewportInteraction } from '@/features/dify-builder/edito
 import { consoleQuery } from '@/service/console'
 import { fetchAppWorkflowDraft } from '@/service/workflow'
 import { getAppACLCapabilities } from '@/utils/permission'
+import { basePath } from '@/utils/var'
 import { useDSLByCanEdit } from '../hooks/use-DSL'
 import { useNodesSyncDraftByCanEdit } from '../hooks/use-nodes-sync-draft'
 import { useWorkflowDraftGraphForCanvas } from '../hooks/use-workflow-draft-graph-for-canvas'
@@ -54,22 +53,18 @@ import WorkflowPanel from './workflow-panel'
 
 const DifyBuilderPanel = dynamic(() => import('@/features/dify-builder/panel'), { ssr: false })
 
-type WorkflowMainProps = Pick<WorkflowProps, 'nodes' | 'edges' | 'viewport'>
+type WorkflowMainProps = Pick<WorkflowProps, 'nodes' | 'edges' | 'viewport'> & {
+  crdtEpoch?: number | null
+  crdtVersion?: string | null
+}
 type WorkflowDataUpdatePayload = Pick<
   FetchWorkflowDraftResponse,
   'features' | 'conversation_variables' | 'environment_variables'
 >
-type VarsUpdateSnapshot = {
-  generation: number
-  response: FetchWorkflowDraftResponse
-  syncRequest: number
-}
 const HIDDEN_SECRET_VALUE = '[__HIDDEN__]'
-const GRAPH_RELOAD_RETRY_BASE_DELAY = 1000
-const GRAPH_RELOAD_RETRY_MAX_DELAY = 30_000
 
-const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
-  const { t } = useTranslation(['workflow'] as const)
+const WorkflowMain = ({ nodes, edges, viewport, crdtEpoch, crdtVersion }: WorkflowMainProps) => {
+  const { t } = useTranslation(['workflow', 'app'] as const)
   const featuresStore = useFeaturesStore()
   const workflowStore = useWorkflowStore()
   const { appId } = useAtomValue(workflowAppIdentityAtom)
@@ -100,6 +95,13 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
 
   const reactFlowStore = useMemo(
     () => ({
+      prepareGraph: (graph: Pick<WorkflowProps, 'nodes' | 'edges'>) =>
+        getWorkflowDraftGraphForCanvas(graph, {
+          localStartPlaceholderNodes: flowStore
+            .getState()
+            .getNodes()
+            .filter((node) => node.data.type === BlockEnum.StartPlaceholder),
+        }),
       getState: () => {
         const state = flowStore.getState()
         return {
@@ -112,7 +114,11 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
         }
       },
     }),
-    [flowStore],
+    [flowStore, getWorkflowDraftGraphForCanvas],
+  )
+  const bootstrap = useMemo(
+    () => ({ nodes, edges, epoch: crdtEpoch, version: crdtVersion }),
+    [nodes, edges, crdtEpoch, crdtVersion],
   )
   const { data: currentUserId } = useSuspenseQuery({
     ...userProfileQueryOptions(),
@@ -135,7 +141,7 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
     cursors,
     isConnected,
     isEnabled: isCollaborationEnabled,
-  } = useCollaboration(appId || '', appACLCapabilities.canEdit, reactFlowStore)
+  } = useCollaboration(appId, appACLCapabilities.canEdit, reactFlowStore, workflowStore, bootstrap)
   const isCollaborationGraphLoading =
     isCollaborationEnabled &&
     (collaborationGraphState.appId !== appId || !collaborationGraphState.isReady)
@@ -167,18 +173,24 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
     if (!appId || !isCollaborationEnabled) return
 
     return collaborationManager.onGraphReadyChange((isReady) => {
-      setCollaborationGraphState({ appId, isReady })
+      setCollaborationGraphState({ appId, isReady: isReady || collaborationManager.isGraphReady() })
     })
   }, [appId, isCollaborationEnabled])
 
   useEffect(() => {
     if (!appId || !isCollaborationEnabled) return
-    return collaborationManager.onJoinFailure(setJoinFailure)
+    return collaborationManager.onJoinFailure((failure) => {
+      setJoinFailure(failure)
+      if (failure === 'unauthorized') window.location.assign(`${basePath}/signin`)
+    })
   }, [appId, isCollaborationEnabled])
 
   const handleWorkflowDataUpdate = useCallback(
     (payload: WorkflowDataUpdatePayload) => {
       const { features, conversation_variables, environment_variables } = payload
+      const state = workflowStore.getState()
+      const backupDraft = selectCanvasSyncMode(state) === 'frozen-preview' && state.backupDraft
+      const updates = backupDraft ? { ...backupDraft } : undefined
       if (features && featuresStore) {
         const { setFeatures } = featuresStore.getState()
 
@@ -219,7 +231,8 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
           annotationReply: features.annotation_reply || { enabled: false },
         }
 
-        setFeatures(transformedFeatures)
+        if (updates) updates.features = transformedFeatures
+        else setFeatures(transformedFeatures)
       }
       if (conversation_variables) {
         const { setConversationVariables } = workflowStore.getState()
@@ -242,8 +255,10 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
           return { ...environmentVariable, value: HIDDEN_SECRET_VALUE }
         })
         setEnvSecrets(nextEnvSecrets)
-        setEnvironmentVariables(normalizedEnvironmentVariables)
+        if (updates) updates.environmentVariables = normalizedEnvironmentVariables
+        else setEnvironmentVariables(normalizedEnvironmentVariables)
       }
+      if (updates) state.setBackupDraft(updates)
     },
     [featuresStore, workflowStore],
   )
@@ -251,14 +266,7 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
   const { doSyncWorkflowDraft, syncWorkflowDraftWhenPageClose } = useNodesSyncDraftByCanEdit(
     appACLCapabilities.canEdit,
   )
-  const varsUpdateGenerationRef = useRef(0)
-  const varsUpdateAppliedGenerationRef = useRef(0)
-  const varsUpdateFailedGenerationRef = useRef(0)
-  const varsUpdateLatestSuccessfulRef = useRef<VarsUpdateSnapshot | null>(null)
-  const varsUpdateSyncRequestRef = useRef(0)
-  const varsUpdateCompletedSyncRef = useRef(0)
   const { handleRefreshWorkflowDraft } = useWorkflowRefreshDraft()
-  const { handleUpdateWorkflowCanvas } = useWorkflowUpdate()
   const {
     handleBackupDraft,
     handleLoadBackupDraft,
@@ -270,202 +278,70 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
   useEffect(() => {
     if (!appId || !isCollaborationEnabled) return
 
-    const applySnapshot = async (snapshot: VarsUpdateSnapshot) => {
-      if (snapshot.generation <= varsUpdateAppliedGenerationRef.current) return
-
-      handleWorkflowDataUpdate(snapshot.response)
-      varsUpdateAppliedGenerationRef.current = snapshot.generation
-      if (
-        snapshot.syncRequest > varsUpdateCompletedSyncRef.current &&
-        collaborationManager.getIsLeader()
-      ) {
-        let syncSucceeded = false
-        await doSyncWorkflowDraft(false, {
-          onSuccess: () => {
-            syncSucceeded = true
-          },
-        })
-        if (syncSucceeded)
-          varsUpdateCompletedSyncRef.current = Math.max(
-            varsUpdateCompletedSyncRef.current,
-            snapshot.syncRequest,
-          )
-      }
-    }
-
-    const applyLatestSuccessfulSnapshot = async () => {
-      const latestSuccessful = varsUpdateLatestSuccessfulRef.current
-      if (latestSuccessful && latestSuccessful.generation > varsUpdateAppliedGenerationRef.current)
-        await applySnapshot(latestSuccessful)
-    }
-
-    const unsubscribe = collaborationManager.onVarsAndFeaturesUpdate(
-      async (_update: CollaborationUpdate) => {
-        if (_update.data?.syncWorkflowDraft) varsUpdateSyncRequestRef.current++
-        const updateGeneration = ++varsUpdateGenerationRef.current
-        const syncRequest = varsUpdateSyncRequestRef.current
-        try {
-          const response = await fetchAppWorkflowDraft(appId)
-          const snapshot = { generation: updateGeneration, response, syncRequest }
-          if (
-            !varsUpdateLatestSuccessfulRef.current ||
-            updateGeneration > varsUpdateLatestSuccessfulRef.current.generation
-          )
-            varsUpdateLatestSuccessfulRef.current = snapshot
-          if (varsUpdateGenerationRef.current !== updateGeneration) {
-            if (varsUpdateFailedGenerationRef.current === varsUpdateGenerationRef.current)
-              await applyLatestSuccessfulSnapshot()
-            return
-          }
-          await applySnapshot(snapshot)
-        } catch (error) {
-          if (varsUpdateGenerationRef.current !== updateGeneration) return
-
-          const latestSuccessful = varsUpdateLatestSuccessfulRef.current
-          if (
-            latestSuccessful &&
-            latestSuccessful.generation > varsUpdateAppliedGenerationRef.current
-          )
-            await applySnapshot(latestSuccessful)
-
-          const needsFreshSnapshot =
-            syncRequest > varsUpdateCompletedSyncRef.current &&
-            (!latestSuccessful || latestSuccessful.syncRequest < syncRequest)
-          if (varsUpdateGenerationRef.current !== updateGeneration) return
-          if (!needsFreshSnapshot) {
-            varsUpdateFailedGenerationRef.current = updateGeneration
-            await applyLatestSuccessfulSnapshot()
-            if (!latestSuccessful) console.error('workflow vars and features update failed:', error)
-            return
-          }
-
-          try {
-            const response = await fetchAppWorkflowDraft(appId)
-            const snapshot = { generation: updateGeneration, response, syncRequest }
-            if (
-              !varsUpdateLatestSuccessfulRef.current ||
-              updateGeneration > varsUpdateLatestSuccessfulRef.current.generation
-            )
-              varsUpdateLatestSuccessfulRef.current = snapshot
-            if (varsUpdateGenerationRef.current !== updateGeneration) {
-              if (varsUpdateFailedGenerationRef.current === varsUpdateGenerationRef.current)
-                await applyLatestSuccessfulSnapshot()
-              return
-            }
-            await applySnapshot(snapshot)
-          } catch (retryError) {
-            if (varsUpdateGenerationRef.current === updateGeneration) {
-              varsUpdateFailedGenerationRef.current = updateGeneration
-              await applyLatestSuccessfulSnapshot()
-            }
-            console.error('workflow vars and features update failed:', retryError)
-          }
+    let disposed = false
+    let requested = 0
+    let applied = 0
+    let latestFailure = 0
+    let latestSuccess:
+      | {
+          request: number
+          response: FetchWorkflowDraftResponse
+          previousHash: string
         }
-      },
-    )
-
-    return unsubscribe
-  }, [appId, doSyncWorkflowDraft, handleWorkflowDataUpdate, isCollaborationEnabled])
-
-  // Listen for workflow updates from other users
-  useEffect(() => {
-    if (!appId || !isCollaborationEnabled) return
-
-    const unsubscribe = collaborationManager.onWorkflowUpdate(async () => {
+      | undefined
+    const applySettings = () => {
+      if (!latestSuccess || latestSuccess.request <= applied) return
+      const { request, response, previousHash } = latestSuccess
+      applied = request
+      if (workflowStore.getState().syncWorkflowDraftHash === previousHash)
+        workflowStore.getState().setSyncWorkflowDraftHash(response.hash, response.graph)
+      collaborationManager.resyncDraftIfEpochChanged(appId, response.crdt_epoch)
+      handleWorkflowDataUpdate(response)
+    }
+    const refreshDraftSettings = async () => {
+      const request = ++requested
+      const previousHash = workflowStore.getState().syncWorkflowDraftHash
       try {
         const response = await fetchAppWorkflowDraft(appId)
-
-        if (response.hash)
-          workflowStore.getState().setSyncWorkflowDraftHash(response.hash, response.graph)
-
-        // Handle features, variables etc.
-        handleWorkflowDataUpdate(response)
-
-        // Update workflow canvas (nodes, edges, viewport)
-        if (response.graph)
-          handleUpdateWorkflowCanvas(getWorkflowDraftGraphForCanvas(response.graph))
+        if (disposed || collaborationManager.isDraftAccessBlocked(appId)) return
+        if (!latestSuccess || request > latestSuccess.request)
+          latestSuccess = { request, response, previousHash }
+        if (request === requested || latestFailure === requested) applySettings()
       } catch (error) {
-        console.error('Failed to fetch updated workflow:', error)
+        if (disposed || request !== requested) return
+        if (error instanceof ORPCError)
+          collaborationManager.handleDraftRequestFailure(appId, error.status)
+        if (collaborationManager.isDraftAccessBlocked(appId)) return
+        latestFailure = request
+        applySettings()
+        console.error('Failed to refresh workflow settings:', error)
       }
-    })
+    }
 
-    return unsubscribe
-  }, [
-    appId,
-    getWorkflowDraftGraphForCanvas,
-    handleWorkflowDataUpdate,
-    handleUpdateWorkflowCanvas,
-    isCollaborationEnabled,
-    workflowStore,
-  ])
-
-  // The server directs this request to the selected saver. Do not gate it on the
-  // local leader flag because the preceding status event may still be in flight.
-  useEffect(() => {
-    if (!appId || !isCollaborationEnabled) return
-
-    const unsubscribe = collaborationManager.onSyncRequest(({ acknowledge }) => {
-      if (!collaborationManager.canPersistLocalGraph()) {
-        acknowledge({ success: false, error: 'Collaborative graph is not ready to save.' })
-        return
-      }
-
-      collaborationManager.refreshGraphSynchronously()
-      void doSyncWorkflowDraft(false, undefined, { forceLocal: true })
-        .then((result) => {
-          acknowledge(
-            result
-              ? { success: true, hash: result.hash, updatedAt: result.updatedAt }
-              : { success: false },
-          )
+    const unsubscribeVars = collaborationManager.onVarsAndFeaturesUpdate(refreshDraftSettings)
+    const unsubscribeWorkflow = collaborationManager.onWorkflowUpdate(refreshDraftSettings)
+    const unsubscribeSaved = collaborationManager.onDraftSaved(({ hash, updatedAt, seq }) => {
+      const state = workflowStore.getState()
+      if (seq === 0) {
+        state.setSyncWorkflowDraftHash(hash, {
+          nodes: collaborationManager.getNodes(),
+          edges: collaborationManager.getEdges(),
         })
-        .catch(() => {
-          acknowledge({ success: false })
-        })
-    })
-
-    return unsubscribe
-  }, [appId, doSyncWorkflowDraft, isCollaborationEnabled])
-
-  useEffect(() => {
-    if (!appId || !isCollaborationEnabled) return
-
-    let retryTimer: ReturnType<typeof setTimeout> | undefined
-    let disposed = false
-    const unsubscribe = collaborationManager.onGraphReloadRequired(async (request) => {
-      if (retryTimer) {
-        clearTimeout(retryTimer)
-        retryTimer = undefined
+        void refreshDraftSettings()
+      } else {
+        workflowStore.setState({ syncWorkflowDraftHash: hash })
       }
-
-      const isCurrent = () => !disposed && collaborationManager.isGraphReloadCurrent(request)
-      const refreshed = await handleRefreshWorkflowDraft(false, {
-        shouldApply: isCurrent,
-        preserveViewport: builderEnabled && workflowStore.getState().builderViewportManuallyChanged,
-      })
-      if (!isCurrent()) return
-
-      if (refreshed) {
-        collaborationManager.replaceGraphFromReactFlow(request)
-        return
-      }
-
-      const retryDelay = Math.min(
-        GRAPH_RELOAD_RETRY_BASE_DELAY * 2 ** request.attempt,
-        GRAPH_RELOAD_RETRY_MAX_DELAY,
-      )
-      retryTimer = setTimeout(() => {
-        retryTimer = undefined
-        collaborationManager.retryGraphReload(request)
-      }, retryDelay)
+      state.setDraftUpdatedAt(updatedAt)
     })
 
     return () => {
       disposed = true
-      if (retryTimer) clearTimeout(retryTimer)
-      unsubscribe()
+      unsubscribeVars()
+      unsubscribeWorkflow()
+      unsubscribeSaved()
     }
-  }, [appId, builderEnabled, handleRefreshWorkflowDraft, isCollaborationEnabled, workflowStore])
+  }, [appId, handleWorkflowDataUpdate, isCollaborationEnabled, workflowStore])
+
   const {
     handleStartWorkflowRun,
     handleWorkflowStartRunInChatflow,
@@ -601,7 +477,11 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
       const state = workflowStore.getState()
       state.debouncedSyncWorkflowDraft.cancel?.()
       if (saveDraft) {
-        const saved = await doSyncWorkflowDraft(true, { onError: () => {} })
+        const saved = await doSyncWorkflowDraft(
+          true,
+          { onError: () => {} },
+          { confirmPersistence: true },
+        )
         signal.throwIfAborted()
         if (!saved) throw new Error(t(($) => $['common.draftSaveFailed']))
       }
@@ -627,14 +507,25 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
     [appId, handleRefreshWorkflowDraft, isCollaborationEnabled, workflowStore],
   )
 
+  if (joinFailure === 'denied' || joinFailure === 'deleted' || joinFailure === 'unauthorized') {
+    return (
+      <div
+        role="alert"
+        className="flex size-full items-center justify-center system-sm-regular text-text-tertiary"
+      >
+        {joinFailure === 'deleted'
+          ? t(($) => $.appDeleted, { ns: 'app' })
+          : t(($) => $['collaboration.joinDenied'])}
+      </div>
+    )
+  }
+
   return (
     <DifyBuilderProvider
       appId={appId}
       canEdit={appACLCapabilities.canEdit}
       creationReady={
-        isWorkflowDataLoaded &&
-        (!isCollaborationEnabled ||
-          (!isCollaborationGraphLoading && collaborationManager.canPersistLocalGraph()))
+        isWorkflowDataLoaded && (!isCollaborationEnabled || !isCollaborationGraphLoading)
       }
       getCanvasSnapshot={getCanvasSnapshot}
       onSyncDraft={prepareBuilderDraft}
@@ -674,20 +565,18 @@ const WorkflowMain = ({ nodes, edges, viewport }: WorkflowMainProps) => {
                     >
                       {joinFailure ? (
                         <>
-                          <span>
-                            {joinFailure === 'denied'
-                              ? t(($) => $['collaboration.joinDenied'], { ns: 'workflow' })
-                              : t(($) => $['collaboration.joinUnavailable'], { ns: 'workflow' })}
-                          </span>
-                          {joinFailure !== 'session_unavailable' && (
-                            <Button
-                              size="small"
-                              variant="secondary"
-                              onClick={() => window.location.reload()}
-                            >
-                              {t(($) => $['collaboration.reloadPage'], { ns: 'workflow' })}
-                            </Button>
+                          {joinFailure === 'unavailable' && (
+                            <span>
+                              {t(($) => $['collaboration.joinUnavailable'], { ns: 'workflow' })}
+                            </span>
                           )}
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            onClick={() => window.location.reload()}
+                          >
+                            {t(($) => $['collaboration.reloadPage'], { ns: 'workflow' })}
+                          </Button>
                         </>
                       ) : (
                         <>

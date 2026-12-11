@@ -1,111 +1,122 @@
-import type { Socket } from 'socket.io-client'
-import { LoroDoc } from 'loro-crdt'
+import { decodeImportBlobMeta, LoroDoc } from 'loro-crdt'
 import { CRDTProvider } from '../crdt-provider'
 import { createSocket } from './test-socket'
 
-const providers: CRDTProvider[] = []
-afterEach(() => {
-  providers.splice(0).forEach((provider) => provider.destroy())
-  vi.restoreAllMocks()
-})
-const connect = (
-  socket: Socket,
-  doc: LoroDoc,
-  onSnapshotImported?: () => void,
-  shouldImportSnapshot?: () => boolean,
-) => {
-  const provider = new CRDTProvider(
-    socket,
-    doc,
-    undefined,
-    onSnapshotImported,
-    shouldImportSnapshot,
-  )
-  providers.push(provider)
-  return provider
-}
-const sourceDocument = () => {
+const setup = () => {
+  const transport = createSocket('socket')
+  const server = new LoroDoc()
+  server.getMap('graph').set('original', true)
+  server.commit()
   const doc = new LoroDoc()
-  doc.getMap('nodes').set('node-1', { id: 'node-1', title: 'Remote title' })
-  doc.commit()
-  return doc
+  doc.import(server.export({ mode: 'snapshot' }))
+  const onFailure = vi.fn()
+  const provider = new CRDTProvider(transport.socket, doc, onFailure)
+  provider.resetCursor(4, server.oplogVersion().encode())
+  const edit = (key: string) => {
+    doc.getMap('graph').set(key, true)
+    doc.commit()
+  }
+  return { ...transport, doc, edit, server, provider, onFailure }
 }
 
-describe('CRDTProvider', () => {
-  it('exports local changes that another document can apply', () => {
-    const doc = new LoroDoc()
-    const { socket, emit } = createSocket('provider')
-    connect(socket, doc)
-    doc.getMap('nodes').set('node-1', { id: 'node-1', title: 'Local title' })
-    doc.commit()
-    expect(emit).toHaveBeenCalledWith('graph_event', expect.any(Uint8Array), expect.any(Function))
-    const peer = new LoroDoc()
-    peer.import(emit.mock.lastCall![1])
-    expect(peer.toJSON()).toEqual(doc.toJSON())
-  })
+it('sends only updates from the acknowledged version and waits for queued writes', async () => {
+  const { edit, server, provider, emit, acknowledge, doc } = setup()
+  const checkpoint = server.oplogVersion()
+  edit('first')
+  edit('second')
 
-  it('applies remote updates without echoing them to the socket', () => {
-    const doc = new LoroDoc()
-    const { socket, emit, receive } = createSocket('provider')
-    connect(socket, doc)
-    const source = sourceDocument()
-    receive('graph_update', source.export({ mode: 'update' }))
-    expect(doc.toJSON()).toEqual(source.toJSON())
-    expect(emit).not.toHaveBeenCalled()
-  })
+  const settled = vi.fn()
+  const pending = provider.waitForPendingAcks().then(settled)
+  expect(emit).toHaveBeenCalledTimes(1)
+  const [event, first] = emit.mock.calls[0]!
+  expect(event).toBe('graph_event')
+  expect(first).toEqual({ epoch: 4, delta: expect.any(Uint8Array) })
+  const metadata = decodeImportBlobMeta(first.delta, true)
+  expect(metadata.mode).toBe('update')
+  expect(metadata.partialEndVersionVector.get(server.peerId)).toBeUndefined()
+  expect(first.delta).not.toEqual(doc.export({ mode: 'snapshot' }))
+  server.import(first.delta)
+  expect(server.oplogVersion().compare(checkpoint)).toBe(1)
+  expect(server.getMap('graph').toJSON()).toEqual({ original: true, first: true })
 
-  it('stops synchronizing in both directions after destroy', () => {
-    const doc = new LoroDoc()
-    const { socket, emit, receive } = createSocket('provider')
-    const provider = connect(socket, doc)
-    provider.destroy()
-    doc.getMap('nodes').set('local-only', 'Local')
-    doc.commit()
-    receive('graph_update', sourceDocument().export({ mode: 'update' }))
-    expect(emit).not.toHaveBeenCalled()
-    expect(doc.getMap('nodes').toJSON()).toEqual({ 'local-only': 'Local' })
-  })
+  acknowledge('graph_event', { ok: true, epoch: 4, seq: 9 }, 200)
+  await Promise.resolve()
+  expect(settled).not.toHaveBeenCalled()
+  expect(provider.getLastAckedSeq()).toBe(9)
+  const second = emit.mock.calls[1]![1]
+  expect(decodeImportBlobMeta(second.delta, true).partialStartVersionVector.get(doc.peerId)).toBe(1)
+  server.import(second.delta)
+  expect(server.getMap('graph').toJSON()).toEqual({ original: true, first: true, second: true })
+  acknowledge('graph_event', { ok: true, epoch: 4, seq: 10 }, 200)
+  await pending
+  expect(provider.getLastAckedSeq()).toBe(10)
+  expect(emit).toHaveBeenCalledTimes(2)
+})
 
-  it('does not queue local changes while disconnected', () => {
-    const doc = new LoroDoc()
-    const { socket, emit } = createSocket('provider', false)
-    connect(socket, doc)
-    doc.getMap('nodes').set('offline', 'Draft')
-    doc.commit()
-    expect(emit).not.toHaveBeenCalled()
-  })
+it.each([
+  [409, 'epoch_mismatch'],
+  [403, 'access_revoked'],
+  [401, 'unauthorized'],
+] as const)('blocks queued updates after the server returns %s', async (status, msg) => {
+  const { edit, emit, provider, onFailure, acknowledge } = setup()
+  edit('first')
+  edit('second')
+  const pending = provider.waitForPendingAcks()
+  acknowledge('graph_event', { msg, currentEpoch: 5 }, status)
+  await expect(pending).rejects.toThrow(msg)
+  edit('third')
+  expect(emit).toHaveBeenCalledTimes(1)
+  expect(onFailure).toHaveBeenCalledExactlyOnceWith(status, expect.any(Error))
+})
 
-  function deliverSnapshotFallback(accept: boolean) {
-    const doc = new LoroDoc()
-    const { socket, receive } = createSocket('provider')
-    const source = sourceDocument()
-    const onSnapshotImported = vi.fn()
-    connect(socket, doc, onSnapshotImported, () => accept)
-    receive('graph_update', source.export({ mode: 'snapshot' }))
-    return { doc, source, onSnapshotImported }
+it('ignores updates from other epochs and never echoes an import', () => {
+  const { doc, server, receive, emit } = setup()
+  const from = server.oplogVersion()
+  server.getMap('graph').set('remote', true)
+  const delta = server.export({ mode: 'update', from })
+  receive('graph_update', { epoch: 3, seq: 1, delta })
+  expect(doc.getMap('graph').get('remote')).toBeUndefined()
+  receive('graph_update', { epoch: 4, seq: 2, delta })
+  expect(doc.getMap('graph').get('remote')).toBe(true)
+  expect(emit).not.toHaveBeenCalled()
+})
+
+it('resends interrupted edits from the server cursor on reconnect', async () => {
+  const { edit, emit, provider, acknowledge, server } = setup()
+  edit('first')
+  const pending = provider.waitForPendingAcks()
+  provider.pause()
+  await expect(pending).rejects.toThrow('interrupted')
+
+  provider.resetCursor(4, server.oplogVersion().encode())
+  expect(emit).toHaveBeenCalledTimes(2)
+  expect(emit.mock.calls[0]![1]).toEqual(emit.mock.calls[1]![1])
+  acknowledge('graph_event', { ok: true, epoch: 4, seq: 11 }, 200)
+  await expect(provider.waitForPendingAcks()).resolves.toBeUndefined()
+})
+
+it('stops synchronizing both ways when destroyed', () => {
+  const { edit, doc, emit, provider, receive, server } = setup()
+  provider.destroy()
+  edit('after-destroy')
+  const from = server.oplogVersion()
+  server.getMap('graph').set('remote', true)
+  receive('graph_update', { epoch: 4, seq: 1, delta: server.export({ mode: 'update', from }) })
+  expect(doc.getMap('graph').get('remote')).toBeUndefined()
+  expect(emit).not.toHaveBeenCalled()
+})
+
+it('continues to import valid updates after receiving a corrupt message', () => {
+  const { server, doc, receive } = setup()
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    receive('graph_update', { epoch: 4, seq: 1, delta: new Uint8Array([0]) })
+    const from = server.oplogVersion()
+    server.getMap('graph').set('valid', true)
+    receive('graph_update', { epoch: 4, seq: 2, delta: server.export({ mode: 'update', from }) })
+    expect(doc.getMap('graph').get('valid')).toBe(true)
+    expect(error).toHaveBeenCalledOnce()
+  } finally {
+    error.mockRestore()
   }
-
-  it('imports a snapshot fallback when accepted', () => {
-    const { doc, source, onSnapshotImported } = deliverSnapshotFallback(true)
-    expect(onSnapshotImported).toHaveBeenCalledOnce()
-    expect(doc.toJSON()).toEqual(source.toJSON())
-  })
-
-  it('ignores a snapshot fallback when declined', () => {
-    const { doc, onSnapshotImported } = deliverSnapshotFallback(false)
-    expect(doc.getMap('nodes').toJSON()).toEqual({})
-    expect(onSnapshotImported).not.toHaveBeenCalled()
-  })
-
-  it('continues applying valid updates after a corrupt message', () => {
-    const doc = new LoroDoc()
-    const { socket, receive } = createSocket('provider')
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    connect(socket, doc)
-    receive('graph_update', new Uint8Array([1]))
-    expect(doc.getMap('nodes').toJSON()).toEqual({})
-    const source = sourceDocument()
-    receive('graph_update', source.export({ mode: 'update' }))
-    expect(doc.toJSON()).toEqual(source.toJSON())
-  })
 })

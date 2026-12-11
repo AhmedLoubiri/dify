@@ -14,6 +14,7 @@ import { v4 as uuidV4 } from 'uuid'
 import { trackEvent } from '@/app/components/base/amplitude/utils'
 import { AudioPlayerManager } from '@/app/components/base/audio-btn/audio.player.manager'
 import { useFeaturesStore } from '@/app/components/base/features/hooks'
+import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import {
   editorResourceAtom,
   workflowAppIdentityAtom,
@@ -201,32 +202,30 @@ const useWorkflowRunBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
     const { features } = featuresStore!.getState()
 
     if (!backupDraft) {
+      const serverDraft = collaborationManager.usesServerDraft(appId)
       setBackupDraft({
-        nodes: getNodes(),
-        edges,
+        nodes: serverDraft ? [] : getNodes(),
+        edges: serverDraft ? [] : edges,
         viewport: getViewport(),
         features,
         environmentVariables,
       })
       doSyncWorkflowDraft()
     }
-  }, [reactflow, workflowStore, store, featuresStore, doSyncWorkflowDraft])
+  }, [appId, reactflow, workflowStore, store, featuresStore, doSyncWorkflowDraft])
 
   const handleLoadBackupDraft = useCallback(() => {
     const { backupDraft, setBackupDraft, setEnvironmentVariables } = workflowStore.getState()
 
     if (backupDraft) {
       const { nodes, edges, viewport, features, environmentVariables } = backupDraft
-      handleUpdateWorkflowCanvas({
-        nodes,
-        edges,
-        viewport,
-      })
+      if (collaborationManager.usesServerDraft(appId)) reactflow.setViewport(viewport)
+      else handleUpdateWorkflowCanvas({ nodes, edges, viewport })
       setEnvironmentVariables(environmentVariables)
       featuresStore!.setState({ features })
       setBackupDraft(undefined)
     }
-  }, [handleUpdateWorkflowCanvas, workflowStore, featuresStore])
+  }, [appId, handleUpdateWorkflowCanvas, reactflow, workflowStore, featuresStore])
 
   const handleRun = useCallback(
     async (
@@ -234,6 +233,8 @@ const useWorkflowRunBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
       callback?: WorkflowRunCallbacks,
       options?: HandleRunOptions,
     ) => {
+      if (collaborationManager.isDraftAccessBlocked(appId)) return
+      const serverDraft = collaborationManager.usesServerDraft(appId)
       const runMode = options?.mode ?? TriggerType.UserInput
       discardExternalWaitRun()
       externalCallbacksRef.current = callback ?? {}
@@ -247,7 +248,8 @@ const useWorkflowRunBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
         })
       })
       collaborativeWorkflow.setNodes(newNodes, false)
-      await doSyncWorkflowDraft()
+      const saved = await doSyncWorkflowDraft()
+      if (serverDraft && (!saved || collaborationManager.isDraftAccessBlocked(appId))) return
 
       const {
         onWorkflowStarted,

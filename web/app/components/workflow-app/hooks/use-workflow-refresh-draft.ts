@@ -1,3 +1,4 @@
+import { ORPCError } from '@orpc/client'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useCallback, useRef } from 'react'
@@ -13,7 +14,6 @@ import { useWorkflowDraftGraphForCanvas } from './use-workflow-draft-graph-for-c
 type RefreshWorkflowDraftOptions = {
   shouldApply?: () => boolean
   preserveViewport?: boolean
-  resetCollaborativeGraph?: boolean
 }
 
 export const useWorkflowRefreshDraft = () => {
@@ -50,12 +50,12 @@ export const useWorkflowRefreshDraft = () => {
       return fetchAppWorkflowDraft(appId)
         .then((response) => {
           if (options?.shouldApply && !options.shouldApply()) return false
+          if (collaborationManager.isDraftAccessBlocked(appId)) return false
 
-          // Ensure we have a valid workflow structure with viewport
-          if (!notUpdateCanvas) {
+          if (collaborationManager.usesServerDraft(appId)) {
+            collaborationManager.resyncDraftIfEpochChanged(appId, response.crdt_epoch)
+          } else if (!notUpdateCanvas) {
             const graph = getWorkflowDraftGraphForCanvas(response.graph)
-            if (options?.resetCollaborativeGraph)
-              collaborationManager.replaceGraphFromCommittedDraft(appId, graph.nodes, graph.edges)
             handleUpdateWorkflowCanvas(
               options?.preserveViewport ? { ...graph, viewport: undefined } : graph,
             )
@@ -82,9 +82,15 @@ export const useWorkflowRefreshDraft = () => {
           return true
         })
         .catch((error: unknown) => {
-          if (wasLoaded && !options?.shouldApply) setIsWorkflowDataLoaded(true)
+          if (error instanceof ORPCError)
+            collaborationManager.handleDraftRequestFailure(appId, error.status)
+          if (
+            wasLoaded &&
+            !options?.shouldApply &&
+            !collaborationManager.isDraftAccessBlocked(appId)
+          )
+            setIsWorkflowDataLoaded(true)
           // Callers only learn that the canvas was not replaced, so the failure is reported here.
-          // A collaboration reload (`shouldApply`) retries in the background with a backoff.
           if (!options?.shouldApply) reportRequestError(error)
           return false
         })

@@ -1,4 +1,7 @@
+import type { GraphSync, GraphUpdate } from '../../types/collaboration'
 import type { Edge, Node } from '@/app/components/workflow/types'
+import { LoroDoc, LoroList, LoroMap } from 'loro-crdt'
+import { createWorkflowStore } from '@/app/components/workflow/store/workflow'
 import { BlockEnum } from '@/app/components/workflow/types'
 import { CollaborationManager } from '../collaboration-manager'
 import * as websocketManager from '../websocket-manager'
@@ -20,6 +23,36 @@ export const createEdge = (id: string, source: string, target: string): Edge => 
   data: { sourceType: BlockEnum.Start, targetType: BlockEnum.End },
 })
 
+export const createServerDoc = (nodes: Node[] = [], edges: Edge[] = []) => {
+  const doc = new LoroDoc()
+  const nodeMap = doc.getMap('nodes')
+  for (const { id, data, ...props } of nodes) {
+    const node = nodeMap.setContainer(id, new LoroMap())
+    for (const [key, value] of Object.entries({ id, ...props })) node.set(key, value)
+    const nodeData = node.setContainer('data', new LoroMap())
+    for (const [key, value] of Object.entries(data)) {
+      if (Array.isArray(value) && ['variables', 'parameters', 'prompt_template'].includes(key)) {
+        const list = nodeData.setContainer(key, new LoroList())
+        for (const entry of value) list.push(entry)
+      } else if (key === '_children' || (key !== 'selected' && !key.startsWith('_'))) {
+        nodeData.set(key, value)
+      }
+    }
+  }
+  const edgeMap = doc.getMap('edges')
+  for (const edge of edges) edgeMap.set(edge.id, edge)
+  doc.commit()
+  return doc
+}
+
+export const graphSync = (doc: LoroDoc, epoch = 1): GraphSync => ({
+  resetRequired: true,
+  epoch,
+  seq: 0,
+  serverVersion: doc.oplogVersion().encode(),
+  snapshot: doc.export({ mode: 'snapshot' }),
+})
+
 export const createCollaborationTestEnvironment = () => {
   const transports = new Map<string, ReturnType<typeof createSocket>>()
   const releases: (() => void)[] = []
@@ -31,27 +64,46 @@ export const createCollaborationTestEnvironment = () => {
     releases.push(() => manager.disconnect(connectionId))
     return connectionId
   }
+
   const createSession = async ({
     appId = `app-${transports.size + 1}`,
     connected = true,
-    role = 'leader',
+    joined = connected,
     nodes = [],
     edges = [],
     preserveEmits = false,
+    autoAck = true,
+    server = createServerDoc(nodes, edges),
     manager = new CollaborationManager(),
     reactFlowStore,
+    workflowStore = createWorkflowStore({}),
+    bootstrap,
   }: {
     appId?: string
     connected?: boolean
-    role?: 'leader' | 'follower' | 'pending'
+    joined?: boolean
     nodes?: Node[]
     edges?: Edge[]
     preserveEmits?: boolean
+    autoAck?: boolean
+    server?: LoroDoc
     manager?: CollaborationManager
     reactFlowStore?: Parameters<CollaborationManager['connect']>[1]
+    workflowStore?: ReturnType<typeof createWorkflowStore>
+    bootstrap?: Parameters<CollaborationManager['connect']>[3]
   } = {}) => {
     const transport = createSocket(`socket-${appId}`, connected)
     transports.set(appId, transport)
+    let seq = 0
+    if (autoAck)
+      transport.emit.mockImplementation((name, payload, ack) => {
+        if (name === 'graph_event') {
+          const { epoch, delta } = payload as Omit<GraphUpdate, 'seq'>
+          server.import(delta)
+          ack(null, { ok: true, epoch, seq: ++seq }, 200)
+        }
+        return transport.socket
+      })
     const state = {
       getNodes: () => nodes,
       setNodes: (next: Node[]) => {
@@ -63,13 +115,25 @@ export const createCollaborationTestEnvironment = () => {
       },
     }
     const store = { getState: () => state }
-    const connectionId = await connect(manager, appId, reactFlowStore ?? store)
-    if (role !== 'pending') {
-      transport.receive('status', { isLeader: role === 'leader' })
-      if (connected) transport.acknowledge('user_connect', { msg: 'connected' })
+    const connectionId = await connect(
+      manager,
+      appId,
+      reactFlowStore ?? store,
+      workflowStore,
+      bootstrap,
+    )
+    const join = (payload = graphSync(server)) => {
+      transport.receive('graph_sync', payload)
+      transport.receive('status', { protocolVersion: 2 })
+      transport.acknowledge('user_connect', {
+        msg: 'connected',
+        user_id: 'user-1',
+        sid: transport.socket.id,
+      })
     }
+    if (joined) join()
     if (!preserveEmits) transport.emit.mockClear()
-    return { manager, store, state, connectionId, ...transport }
+    return { manager, server, store, state, workflowStore, connectionId, join, ...transport }
   }
 
   const setup = () => {

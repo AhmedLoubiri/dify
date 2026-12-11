@@ -957,7 +957,7 @@ def test_get_published_workflows_uses_the_request_session(
 
 
 def test_draft_workflow_get_serializes_response_model(monkeypatch: pytest.MonkeyPatch, sqlite_session: Session) -> None:
-    workflow = _make_workflow()
+    workflow = _make_workflow(version=Workflow.VERSION_DRAFT)
     sqlite_session.add_all([_account(), workflow])
     sqlite_session.commit()
     monkeypatch.setattr(
@@ -973,6 +973,8 @@ def test_draft_workflow_get_serializes_response_model(monkeypatch: pytest.Monkey
     assert response["graph"] == {"nodes": [], "edges": []}
     assert response["features"] == {"file_upload": {"enabled": False}}
     assert response["hash"] == workflow.unique_hash
+    assert response["crdt_epoch"] == 1
+    assert response["crdt_version_vector"]
     assert response["created_by"] == {"id": "user-1", "name": "Alice", "email": "alice@example.com"}
     assert response["updated_by"] is None
     assert response["created_at"] == int(datetime(2024, 1, 1, 12, 0, 0).timestamp())
@@ -1179,6 +1181,7 @@ def test_draft_workflow_get_projects_agent_node_job_to_graph(
     monkeypatch: pytest.MonkeyPatch, sqlite_session: Session
 ) -> None:
     workflow = _make_workflow(
+        version=Workflow.VERSION_DRAFT,
         graph_dict={
             "nodes": [
                 {
@@ -1191,7 +1194,7 @@ def test_draft_workflow_get_projects_agent_node_job_to_graph(
                 }
             ],
             "edges": [],
-        }
+        },
     )
     sqlite_session.add_all([_account(), workflow])
     sqlite_session.commit()
@@ -1429,7 +1432,7 @@ def test_workflow_online_users_filters_inaccessible_workflow(
         ]
     }
     assert pipeline_transactions == [False]
-    assert redis_keys == [f"workflow_online_users:{app_id_1}"]
+    assert redis_keys == [f"wf_collab:online:{app_id_1}"]
     assert executions == [True]
     resolve_current_avatars.assert_called_once_with(account_ids=("u-1", "u-2"))
     assert queries == [([app_id_1, app_id_2], "tenant-1", unbound_session)]

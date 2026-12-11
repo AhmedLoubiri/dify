@@ -138,7 +138,13 @@ const WorkflowAppWithAdditionalContext = () => {
   return (
     <WorkflowWithDefaultContext edges={edgesData} nodes={nodesData}>
       <FeaturesProvider features={initialFeatures}>
-        <WorkflowAppMain nodes={nodesData} edges={edgesData} viewport={data.graph.viewport} />
+        <WorkflowAppMain
+          nodes={nodesData}
+          edges={edgesData}
+          viewport={data.graph.viewport}
+          crdtEpoch={data.crdt_epoch}
+          crdtVersion={data.crdt_version_vector}
+        />
         <CollaborationUpgradeModal />
       </FeaturesProvider>
     </WorkflowWithDefaultContext>
@@ -186,6 +192,7 @@ const WorkflowAppWrapper = () => {
       resource={{ kind: 'app', appId, mode, collaborationEnabled: collaboration.data }}
     >
       <WorkflowContextProvider
+        key={appId}
         injectWorkflowStoreSliceFn={createWorkflowSlice as InjectWorkflowStoreSliceFn}
       >
         <WorkflowAppWithAdditionalContext />

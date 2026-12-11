@@ -12,6 +12,7 @@ import { assert } from 'vite-plus/test'
 import { createFeaturesStore, FeaturesContext } from '@/app/components/base/features/store'
 import { createNode, createNodeTracing } from '@/app/components/workflow/__tests__/fixtures'
 import { createTestWorkflowStore } from '@/app/components/workflow/__tests__/workflow-test-env'
+import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import { CUSTOM_NODE, WORKFLOW_DATA_UPDATE } from '@/app/components/workflow/constants'
 import { EditorResourceScope } from '@/app/components/workflow/editor-resource/provider'
 import { TriggerType } from '@/app/components/workflow/header/test-run-menu.types'
@@ -161,7 +162,7 @@ const paused: WorkflowPausedResponse = {
 
 const nodeTypes = { [CUSTOM_NODE]: CustomNode }
 
-async function setup() {
+async function setup(collaborationEnabled = false) {
   const node = createNode({
     id: 'node-1',
     width: 240,
@@ -200,7 +201,7 @@ async function setup() {
     return (
       <ConsoleProvider>
         <EditorResourceScope
-          resource={{ kind: 'app', collaborationEnabled: false, appId: 'app-1', mode: 'workflow' }}
+          resource={{ kind: 'app', collaborationEnabled, appId: 'app-1', mode: 'workflow' }}
         >
           <WorkflowContext value={store}>
             <FeaturesContext value={features}>
@@ -318,6 +319,36 @@ it('saves the graph before running and applies streamed results to the real work
     mode: 'workflow',
   })
 })
+
+it.each([true, false])(
+  'starts a collaborative run only when draft writes succeed (%s)',
+  async (succeeded) => {
+    const acknowledgements = createDeferred()
+    const save = vi
+      .spyOn(collaborationManager, 'waitForDraftWrites')
+      .mockReturnValue(acknowledgements.promise)
+    const session = vi.spyOn(collaborationManager, 'usesServerDraft').mockReturnValue(true)
+    onTestFinished(() => {
+      save.mockRestore()
+      session.mockRestore()
+    })
+
+    const { result } = await setup(true)
+    let run: Promise<void>
+    act(() => {
+      run = result.current.run.handleRun({ inputs: {} })
+    })
+    expect(save).toHaveBeenCalledExactlyOnceWith('app-1')
+    expect(api.run).not.toHaveBeenCalled()
+    await act(async () => {
+      if (succeeded) acknowledgements.resolve()
+      else acknowledgements.reject(new Error('Draft update was rejected.'))
+      await run
+    })
+    expect(api.run).toHaveBeenCalledTimes(succeeded ? 1 : 0)
+    expect(api.sync).not.toHaveBeenCalled()
+  },
+)
 
 it('marks the active node failed and reports the current trace in bounded analytics chunks', async () => {
   const { result, store } = await setup()

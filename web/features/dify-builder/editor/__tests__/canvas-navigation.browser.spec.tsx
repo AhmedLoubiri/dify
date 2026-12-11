@@ -108,17 +108,17 @@ vi.mock('@/features/dify-builder/panel', () => ({ default: () => null }))
 vi.mock('@/app/components/workflow-app/components/workflow-children', () => ({
   default: () => null,
 }))
-const collaborationRuntime = vi.hoisted(() => ({
-  isConnected: true,
-  isEnabled: true,
-  onlineUsers: [],
-  cursors: {},
-  startCursorTracking: vi.fn(),
-  stopCursorTracking: vi.fn(),
-}))
-// boundary: collaboration needs a realtime connection; the test drives graph reloads directly.
+// The viewport test receives the graph projection at the collaboration boundary.
 vi.mock('@/app/components/workflow/collaboration/hooks/use-collaboration', () => ({
-  useCollaboration: () => collaborationRuntime,
+  useCollaboration: () => ({
+    isEnabled: true,
+    isConnected: false,
+    onlineUsers: [],
+    cursors: {},
+    nodePanelPresence: {},
+    startCursorTracking: vi.fn(),
+    stopCursorTracking: vi.fn(),
+  }),
 }))
 // boundary: draft sync ends in a network save; the test observes the save call.
 vi.mock('@/app/components/workflow-app/hooks/use-nodes-sync-draft', () => ({
@@ -164,27 +164,13 @@ vi.mock('@/app/components/workflow/hooks/use-fetch-workflow-inspect-vars', () =>
   useSetWorkflowVarsWithValue: () => ({ fetchInspectVars: async () => {} }),
 }))
 
-type GraphReloadCallback = (
-  ...args: Parameters<Parameters<typeof collaborationManager.onGraphReloadRequired>[0]>
-) => void | Promise<void>
-let graphReloadCallback: GraphReloadCallback | undefined
-
 beforeEach(() => {
   vi.restoreAllMocks()
   saveDraft.mockClear()
-  graphReloadCallback = undefined
-  vi.spyOn(collaborationManager, 'onGraphReloadRequired').mockImplementation((callback) => {
-    graphReloadCallback = callback
-    return () => {
-      graphReloadCallback = undefined
-    }
-  })
-  vi.spyOn(collaborationManager, 'isGraphReloadCurrent').mockReturnValue(true)
-  vi.spyOn(collaborationManager, 'replaceGraphFromReactFlow').mockReturnValue(true)
   window.localStorage.setItem('workflow-operation-mode', JSON.stringify(ControlMode.Pointer))
 })
 
-const fake = setupFakeApi({
+setupFakeApi({
   console: {
     apps: {
       byAppId: {
@@ -265,11 +251,17 @@ it('allows canvas navigation but blocks node movement until Builder releases its
 })
 
 it('preserves the manual viewport through Builder refresh and collaboration recovery', async () => {
-  // Drive the callback registered by production WorkflowMain and measure the real React Flow transform.
+  let receiveGraph: Parameters<typeof collaborationManager.onGraphImport>[0] | undefined
+  vi.spyOn(collaborationManager, 'onGraphImport').mockImplementation((callback) => {
+    receiveGraph = callback
+    return () => {
+      receiveGraph = undefined
+    }
+  })
+  vi.spyOn(collaborationManager, 'usesServerDraft').mockReturnValue(true)
   await page.viewport(1100, 700)
   const workflowStore = createWorkflowStore()
   let refreshDraft!: RefreshDraft
-  const fetchDraft = fake.console.apps.byAppId.workflows.draft.get
   const screen = await render(
     <Fixture
       saveDraft={saveDraft}
@@ -295,23 +287,16 @@ it('preserves the manual viewport through Builder refresh and collaboration reco
   // CanvasLockSync releases this lock when the Builder session has completed.
   workflowStore.getState().setCanvasReadOnly(false)
   const moved = node.element().getBoundingClientRect()
-  fetchDraft.mockResolvedValue({
-    ...draftResponse,
-    hash: 'recovered-hash',
-    graph: {
-      ...draftResponse.graph,
-      nodes: nodes.map((item) => ({ ...item, data: { ...item.data, title: 'Recovered Start' } })),
-    },
-  })
-
-  await expect.poll(() => graphReloadCallback).toBeTypeOf('function')
-  const request = { generation: 2, token: 1, attempt: 0 }
-  await graphReloadCallback!(request)
+  const recoveredNodes = nodes.map((item) => ({
+    ...item,
+    data: { ...item.data, title: 'Recovered Start' },
+  }))
+  await expect.poll(() => receiveGraph).toBeTypeOf('function')
+  receiveGraph?.({ nodes: recoveredNodes, edges: [] })
   const recovered = screen.getByText('Recovered Start', { exact: true })
   await expect.element(recovered).toBeVisible()
   expect(recovered.element().getBoundingClientRect().x).toBeCloseTo(moved.x)
   expect(recovered.element().getBoundingClientRect().y).toBeCloseTo(moved.y)
-  expect(collaborationManager.replaceGraphFromReactFlow).toHaveBeenCalledWith(request)
 })
 
 it('keeps the Builder prompt focused during native wheel panning in an ordinary Test Run', async () => {

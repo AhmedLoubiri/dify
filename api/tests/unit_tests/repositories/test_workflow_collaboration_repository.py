@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from unittest.mock import Mock
 
 import pytest
@@ -9,7 +10,8 @@ from repositories.workflow_collaboration_repository import WorkflowCollaboration
 
 class TestWorkflowCollaborationRepository:
     @pytest.fixture
-    def mock_redis(self, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    def mock_redis(self, monkeypatch: pytest.MonkeyPatch, config_overrides: Callable[..., None]) -> Mock:
+        config_overrides(WORKFLOW_COLLABORATION_V2_ENABLED=False)
         mock_redis = Mock()
         monkeypatch.setattr(repo_module, "redis_client", mock_redis)
         return mock_redis

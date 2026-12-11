@@ -3799,9 +3799,6 @@
     }
   },
   "web/app/components/workflow-app/hooks/use-nodes-sync-draft.ts": {
-    "dify/feature-boundary": {
-      "count": 1
-    },
     "typescript/no-floating-promises": {
       "count": 1
     }
@@ -4000,14 +3997,11 @@
   "web/app/components/workflow/collaboration/core/collaboration-manager.ts": {
     "dify/feature-boundary": {
       "count": 1
-    },
-    "typescript/no-floating-promises": {
-      "count": 1
     }
   },
   "web/app/components/workflow/collaboration/hooks/use-collaboration.ts": {
     "typescript/no-floating-promises": {
-      "count": 2
+      "count": 1
     }
   },
   "web/app/components/workflow/comment/__tests__/workflow-comment-layer-replies.browser.spec.tsx": {

@@ -222,8 +222,9 @@ def test_cloud_publication_uses_the_apps_tenant_depth(
 
 
 def test_restore_locks_both_the_source_and_destination_draft(
-    sqlite_session: Session, sqlite_engine: _workflow_service_Engine
+    sqlite_session: Session, sqlite_engine: _workflow_service_Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    apply_config_overrides(monkeypatch, WORKFLOW_COLLABORATION_V2_ENABLED=False)
     service = WorkflowService(sessionmaker(bind=sqlite_engine, expire_on_commit=False))
     app = make_app(mode=AppMode.ADVANCED_CHAT)
     account = make_account()

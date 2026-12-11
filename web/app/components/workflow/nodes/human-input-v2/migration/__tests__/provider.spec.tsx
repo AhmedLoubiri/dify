@@ -217,6 +217,7 @@ it('clears the real collaborative undo stack once the v2 draft is saved', async 
     await collaboration.createSession({
       manager: collaborationManager,
       appId: 'app-1',
+      ...view.graph(),
       reactFlowStore: {
         getState: () => ({
           ...view.result.current.canvas.getState(),

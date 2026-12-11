@@ -115,9 +115,8 @@ it('preserves completion prompt objects when edited and synchronized to another 
   expect(source.manager.getNodes()[0]).toHaveProperty('data.prompt_template', prompt)
   const edited = { ...prompt, text: '修改后的测试指令' }
   source.manager.setNodes([base], [createLLMNode(edited)])
-  const follower = await createSession({ role: 'follower' })
-  follower.receive('graph_update', source.snapshot())
-  expect(follower.manager.getNodes()[0]).toHaveProperty('data.prompt_template', edited)
+  const peer = await createSession({ server: source.server })
+  expect(peer.manager.getNodes()[0]).toHaveProperty('data.prompt_template', edited)
 })
 
 it('preserves prompt shape when switching between chat and completion models', async () => {

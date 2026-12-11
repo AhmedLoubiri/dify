@@ -7,6 +7,7 @@ import type {
 } from '@/app/components/workflow/types'
 import { cn } from '@langgenius/dify-ui/cn'
 import { useRefWithInit } from '@langgenius/dify-ui/use-ref-with-init'
+import { ORPCError } from '@orpc/client'
 import { cloneDeep } from 'es-toolkit/object'
 import { isEqual } from 'es-toolkit/predicate'
 import { useAtomValue } from 'jotai'
@@ -179,32 +180,12 @@ const useEnvPanelActions = ({
   setControlPromptEditorRerenderKey: (controlPromptEditorRerenderKey: number) => void
   activeTextGenerationModelList: ModelSelectorProvider[]
 }) => {
-  const emitVarsAndFeaturesUpdate = useCallback(
-    async (syncWorkflowDraft = false) => {
-      if (resource.kind !== 'app') return
-      const { appId } = resource
-      try {
-        const { webSocketClient } =
-          await import('@/app/components/workflow/collaboration/core/websocket-manager')
-        const socket = webSocketClient.getSocket(appId)
-        if (socket) {
-          socket.emit('collaboration_event', {
-            type: 'vars_and_features_update',
-            ...(syncWorkflowDraft ? { data: { syncWorkflowDraft: true } } : {}),
-          })
-        }
-      } catch (error) {
-        console.error('Failed to emit vars_and_features_update event:', error)
-      }
-    },
-    [resource],
-  )
+  const emitVarsAndFeaturesUpdate = useCallback(() => {
+    if (resource.kind === 'app') collaborationManager.emitVarsAndFeaturesUpdate()
+  }, [resource])
 
   const persistEnvironmentVariables = useCallback(
-    async (
-      patch: EnvironmentVariablePatch,
-      syncWorkflowDraft = false,
-    ): Promise<EnvironmentVariablePersistenceResult> => {
+    async (patch: EnvironmentVariablePatch): Promise<EnvironmentVariablePersistenceResult> => {
       if (resource.kind !== 'app') {
         let succeeded = false
         await doSyncWorkflowDraft(false, {
@@ -217,9 +198,11 @@ const useEnvPanelActions = ({
       try {
         const { updateEnvironmentVariables } = await import('@/service/workflow')
         await updateEnvironmentVariables({ appId: resource.appId, ...patch })
-        await emitVarsAndFeaturesUpdate(syncWorkflowDraft)
+        emitVarsAndFeaturesUpdate()
         return { persisted: true }
       } catch (error) {
+        if (error instanceof ORPCError)
+          collaborationManager.handleDraftRequestFailure(resource.appId, error.status)
         console.error('Failed to update environment variables:', error)
         return { persisted: false, error }
       }
@@ -390,13 +373,9 @@ const useEnvPanelActions = ({
     ],
   )
   const syncEnvList = useCallback(
-    async (
-      nextEnvList: EnvironmentVariable[],
-      patch: EnvironmentVariablePatch,
-      syncWorkflowDraft = false,
-    ) => {
+    async (nextEnvList: EnvironmentVariable[], patch: EnvironmentVariablePatch) => {
       updateEnvList(nextEnvList)
-      return persistEnvironmentVariables(patch, syncWorkflowDraft)
+      return persistEnvironmentVariables(patch)
     },
     [persistEnvironmentVariables, updateEnvList],
   )
@@ -447,6 +426,8 @@ const EnvPanel = () => {
   const setEnvSecrets = useStore((s) => s.setEnvSecrets)
   const setControlPromptEditorRerenderKey = useStore((s) => s.setControlPromptEditorRerenderKey)
   const resource = useAtomValue(editorResourceAtom)
+  const isServerDraft = resource.kind === 'app' && resource.collaborationEnabled
+
   const { doSyncWorkflowDraft } = useNodesSyncDraft()
   const { activeTextGenerationModelList } = useTextGenerationCurrentProviderAndModelAndModelList()
   const {
@@ -551,9 +532,17 @@ const EnvPanel = () => {
       }
       const queuedOperation = saveOperationQueueRef.current.then(runOperation, runOperation)
       saveOperationQueueRef.current = queuedOperation.catch(() => undefined)
+      if (isServerDraft && !workflowStore.getState().localDraftFallbackActive)
+        collaborationManager.trackEnvironmentSave(queuedOperation)
       return queuedOperation
     },
-    [mergeLatestUntouchedEnvList, pendingSaveEnvIdsRef, saveOperationQueueRef],
+    [
+      isServerDraft,
+      mergeLatestUntouchedEnvList,
+      pendingSaveEnvIdsRef,
+      saveOperationQueueRef,
+      workflowStore,
+    ],
   )
 
   const syncDraftWithResult = useCallback(
@@ -585,15 +574,18 @@ const EnvPanel = () => {
       const result = await syncEnvList(nextEnvList, patch)
       if (result.persisted) return { ...result, usedDraftFallback: false }
 
+      if (isServerDraft && !workflowStore.getState().localDraftFallbackActive)
+        return { ...result, usedDraftFallback: false }
+
       const fallbackPersisted = await syncDraftWithResult(patch)
-      if (fallbackPersisted) await emitVarsAndFeaturesUpdate()
+      if (fallbackPersisted) emitVarsAndFeaturesUpdate()
       return {
         persisted: fallbackPersisted,
         error: result.error,
         usedDraftFallback: true,
       }
     },
-    [emitVarsAndFeaturesUpdate, syncDraftWithResult, syncEnvList],
+    [emitVarsAndFeaturesUpdate, isServerDraft, syncDraftWithResult, syncEnvList, workflowStore],
   )
 
   const persistEnvListWithGraphChanges = useCallback(
@@ -601,15 +593,31 @@ const EnvPanel = () => {
       nextEnvList: EnvironmentVariable[],
       patch: EnvironmentVariablePatch,
     ): Promise<EnvironmentVariablePersistenceResult> => {
-      const isCollaborationFollower =
-        collaborationManager.isConnected() && !collaborationManager.getIsLeader()
-      if (isCollaborationFollower) return syncEnvList(nextEnvList, patch, true)
+      if (
+        resource.kind === 'app' &&
+        isServerDraft &&
+        !workflowStore.getState().localDraftFallbackActive
+      ) {
+        try {
+          await collaborationManager.waitForPendingAcks(resource.appId)
+          return await syncEnvList(nextEnvList, patch)
+        } catch (error) {
+          return { persisted: false, error }
+        }
+      }
 
       const persisted = await syncDraftWithResult(patch)
-      if (persisted) await emitVarsAndFeaturesUpdate()
+      if (persisted) emitVarsAndFeaturesUpdate()
       return { persisted }
     },
-    [emitVarsAndFeaturesUpdate, syncDraftWithResult, syncEnvList],
+    [
+      emitVarsAndFeaturesUpdate,
+      isServerDraft,
+      resource,
+      syncDraftWithResult,
+      syncEnvList,
+      workflowStore,
+    ],
   )
 
   const handleEdit = (env: EnvironmentVariable) => {
@@ -641,12 +649,7 @@ const EnvPanel = () => {
             rollbackAffectedNodes?.()
             toast.error(getErrorMessage(error) ?? t(($) => $.error, { ns: 'common' }))
           }
-          if (recovered)
-            await emitVarsAndFeaturesUpdate(
-              !!rollbackAffectedNodes &&
-                collaborationManager.isConnected() &&
-                !collaborationManager.getIsLeader(),
-            )
+          if (recovered) emitVarsAndFeaturesUpdate()
           if (recovered && committedEnv.value_type === 'secret') removeEnvSecret(committedEnv.id)
           return
         }
@@ -705,7 +708,7 @@ const EnvPanel = () => {
             if (!recovered)
               toast.error(getErrorMessage(error) ?? t(($) => $.error, { ns: 'common' }))
             if (recovered) {
-              await emitVarsAndFeaturesUpdate()
+              emitVarsAndFeaturesUpdate()
               if (env.value_type === 'secret') saveSecretValue(env)
             }
             return
@@ -776,12 +779,7 @@ const EnvPanel = () => {
             rollbackReconciledLLMNodes?.()
             toast.error(getErrorMessage(error) ?? t(($) => $.error, { ns: 'common' }))
           }
-          if (recovered)
-            await emitVarsAndFeaturesUpdate(
-              hasGraphChanges &&
-                collaborationManager.isConnected() &&
-                !collaborationManager.getIsLeader(),
-            )
+          if (recovered) emitVarsAndFeaturesUpdate()
           if (recovered && shouldSaveSecret) saveSecretValue(newEnv)
           else if (recovered && shouldRemoveSecret) removeEnvSecret(currentVar.id)
           return

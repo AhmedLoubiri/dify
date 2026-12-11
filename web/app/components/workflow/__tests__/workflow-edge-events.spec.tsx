@@ -94,8 +94,6 @@ const events = {
 
 beforeEach(() => {
   for (const listeners of Object.values(events)) listeners.clear()
-  vi.spyOn(collaborationManager, 'canFlushGraphOnPageClose').mockReturnValue(true)
-  vi.spyOn(collaborationManager, 'canUseLocalDraftFallback').mockReturnValue(false)
   vi.spyOn(collaborationManager, 'onGraphImport').mockImplementation((handler) => {
     events.graph.add(handler)
     return () => {
@@ -265,7 +263,7 @@ it('cancels the queued debounce and saves exactly once on unmount', async () => 
 
 it('does not save before data loads or merely because collaboration props change', async () => {
   const { store, rerender, subject, saveDraft, saveOnClose, unmount } = renderSubject()
-  rerender(subject({ isCollaborationEnabled: true }))
+  rerender(subject({ isCollaborationEnabled: false }))
   expect(saveDraft).not.toHaveBeenCalled()
   expect(saveOnClose).not.toHaveBeenCalled()
   await act(async () => unmount())
@@ -278,40 +276,22 @@ it('keeps loaded edits unsaved during rerenders, then flushes on actual exit', a
   const { rerender, subject, saveDraft, unmount } = renderSubject({
     initialStoreState: { isWorkflowDataLoaded: true },
   })
-  rerender(subject({ isCollaborationEnabled: true }))
+  rerender(subject({ isCollaborationEnabled: false }))
   expect(saveDraft).not.toHaveBeenCalled()
   await act(async () => unmount())
   expect(saveDraft).toHaveBeenCalledTimes(1)
 })
 
-it.each([
-  { name: 'current graph leader', canFlush: true, fallback: false, localSaves: 0, saves: 1 },
-  {
-    name: 'local draft before first connection',
-    canFlush: false,
-    fallback: true,
-    localSaves: 1,
-    saves: 0,
-  },
-  {
-    name: 'session without flush permission',
-    canFlush: false,
-    fallback: false,
-    localSaves: 0,
-    saves: 0,
-  },
-])(
-  'uses the safe persistence path for a $name',
-  async ({ canFlush, fallback, localSaves, saves }) => {
-    vi.mocked(collaborationManager.canFlushGraphOnPageClose).mockReturnValue(canFlush)
-    vi.mocked(collaborationManager.canUseLocalDraftFallback).mockReturnValue(fallback)
+it.each([false, true])(
+  'only uses HTTP for a collaborative exit when local fallback is %s',
+  async (fallback) => {
     const { saveDraft, saveOnClose, unmount } = renderSubject({
       isCollaborationEnabled: true,
-      initialStoreState: { isWorkflowDataLoaded: true },
+      initialStoreState: { isWorkflowDataLoaded: true, localDraftFallbackActive: fallback },
     })
     await act(async () => unmount())
-    expect(saveOnClose).toHaveBeenCalledTimes(localSaves)
-    expect(saveDraft).toHaveBeenCalledTimes(saves)
+    expect(saveOnClose).toHaveBeenCalledTimes(fallback ? 1 : 0)
+    expect(saveDraft).not.toHaveBeenCalled()
   },
 )
 
@@ -350,7 +330,7 @@ it('executes the host action after confirmation', async () => {
 })
 
 it('applies imported collaboration graphs and announces remote history actions', () => {
-  renderSubject()
+  renderSubject({ isCollaborationEnabled: true })
   act(() => {
     for (const handler of Array.from(events.graph))
       handler({

@@ -1832,7 +1832,7 @@ class CollaborationConfig(BaseSettings):
     )
 
     WORKFLOW_COLLABORATION_V2_ENABLED: bool = Field(
-        default=False, description="Use the server-authoritative workflow collaboration protocol."
+        default=True, description="Use the server-authoritative workflow collaboration protocol."
     )
     WORKFLOW_COLLABORATION_CRDT_MAX_UPDATE_BYTES: PositiveInt = 1_048_576
     WORKFLOW_COLLABORATION_CRDT_FLUSH_DEBOUNCE_SECONDS: PositiveFloat = 1.5

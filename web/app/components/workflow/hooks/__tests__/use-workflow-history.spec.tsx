@@ -137,7 +137,6 @@ describe('draft session history', () => {
       manager: collaborationManager,
       appId: resource.appId,
       connected: false,
-      role: 'pending',
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})
     session.receive('connect_error', new Error('Local socket unavailable'))

@@ -22,24 +22,17 @@ import { createAppDetailFixture } from '@/test/fixtures/app'
 import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
 import { useNodesSyncDraft } from '../use-nodes-sync-draft'
 
-const mockCollaborationIsConnected = vi.fn()
-const mockCollaborationGetIsLeader = vi.fn()
-const mockCollaborationRequestWorkflowSync = vi.fn()
-const mockCollaborationCanPersistLocalGraph = vi.fn()
-const mockCollaborationCanFlushGraphOnPageClose = vi.fn()
-const mockCollaborationCanUseLocalDraftFallback = vi.fn()
+const mockWaitForDraftWrites = vi.fn()
+const mockCanApply = vi.fn()
+const mockResyncEpoch = vi.fn()
 
-// The realtime collaboration session is an external connection boundary.
 vi.mock('@/app/components/workflow/collaboration/core/collaboration-manager', () => ({
   collaborationManager: {
-    isConnected: (...args: unknown[]) => mockCollaborationIsConnected(...args),
-    getIsLeader: (...args: unknown[]) => mockCollaborationGetIsLeader(...args),
-    requestWorkflowSync: (...args: unknown[]) => mockCollaborationRequestWorkflowSync(...args),
-    canPersistLocalGraph: (...args: unknown[]) => mockCollaborationCanPersistLocalGraph(...args),
-    canFlushGraphOnPageClose: (...args: unknown[]) =>
-      mockCollaborationCanFlushGraphOnPageClose(...args),
-    canUseLocalDraftFallback: (...args: unknown[]) =>
-      mockCollaborationCanUseLocalDraftFallback(...args),
+    waitForDraftWrites: (appId: string) => mockWaitForDraftWrites(appId),
+    canApplyLocalGraphMutation: () => mockCanApply(),
+    isDraftAccessBlocked: () => false,
+    resyncDraftIfEpochChanged: (appId: string, epoch?: number) => mockResyncEpoch(appId, epoch),
+    handleDraftRequestFailure: () => {},
   },
 }))
 
@@ -170,26 +163,6 @@ const draftNotSyncError = () =>
     status: 409,
   })
 
-const useCollaborationSession = ({
-  connected,
-  leader,
-  canPersistLocalGraph = true,
-  canFlushGraphOnPageClose = true,
-  canUseLocalDraftFallback = false,
-}: {
-  connected: boolean
-  leader: boolean
-  canPersistLocalGraph?: boolean
-  canFlushGraphOnPageClose?: boolean
-  canUseLocalDraftFallback?: boolean
-}) => {
-  mockCollaborationIsConnected.mockReturnValue(connected)
-  mockCollaborationGetIsLeader.mockReturnValue(leader)
-  mockCollaborationCanPersistLocalGraph.mockReturnValue(canPersistLocalGraph)
-  mockCollaborationCanFlushGraphOnPageClose.mockReturnValue(canFlushGraphOnPageClose)
-  mockCollaborationCanUseLocalDraftFallback.mockReturnValue(canUseLocalDraftFallback)
-}
-
 describe('useNodesSyncDraft', () => {
   beforeEach(() => {
     vi.resetAllMocks()
@@ -197,8 +170,8 @@ describe('useNodesSyncDraft', () => {
     mockFetchWorkflowDraft.mockResolvedValue(
       createWorkflowResponseFixture({ hash: 'hash-123', graph: { nodes: [startNode], edges: [] } }),
     )
-    useCollaborationSession({ connected: false, leader: true })
-    mockCollaborationRequestWorkflowSync.mockResolvedValue({ hash: 'remote-hash', updatedAt: 2 })
+    mockWaitForDraftWrites.mockResolvedValue(undefined)
+    mockCanApply.mockReturnValue(true)
   })
 
   describe('payload', () => {
@@ -223,7 +196,7 @@ describe('useNodesSyncDraft', () => {
           }),
         ),
       )
-      expect(mockCollaborationRequestWorkflowSync).not.toHaveBeenCalled()
+      expect(mockWaitForDraftWrites).not.toHaveBeenCalled()
     })
 
     const createWorkflowLlmMemoryScenario = () => {
@@ -994,8 +967,7 @@ describe('useNodesSyncDraft', () => {
       expect(callbacks.onSettled).toHaveBeenCalledOnce()
     })
 
-    it('confirms and saves an empty collaborative follower graph in the initiating tab', async () => {
-      useCollaborationSession({ connected: true, leader: false })
+    it('confirms and saves an empty collaborative graph in the initiating tab', async () => {
       const { result, store } = renderUseNodesSyncDraft({
         nodes: [],
         isCollaborationEnabled: true,
@@ -1011,7 +983,7 @@ describe('useNodesSyncDraft', () => {
         await syncPromise
       })
 
-      expect(mockCollaborationRequestWorkflowSync).not.toHaveBeenCalled()
+      expect(mockWaitForDraftWrites).toHaveBeenCalledWith('app-1')
       expect(mockSyncWorkflowDraft).toHaveBeenCalledWith(
         expect.objectContaining({
           params: expect.objectContaining({ force: true, _is_collaborative: true }),
@@ -1197,63 +1169,34 @@ describe('useNodesSyncDraft', () => {
       )
     })
 
-    it.each([
-      {
-        scenario: 'a follower cannot flush the shared graph',
-        session: { connected: true, leader: false, canFlushGraphOnPageClose: false },
-        expectedCalls: [],
-      },
-      {
-        scenario: 'the trusted sole leader flushes while hidden',
-        session: { connected: true, leader: true, canFlushGraphOnPageClose: true },
-        expectedCalls: [[expect.anything(), { context: { keepalive: true } }]],
-      },
-      {
-        // Without a connection there is no leader election; skipping would drop the edits.
-        scenario: 'collaboration never connected',
-        session: {
-          connected: false,
-          leader: false,
-          canFlushGraphOnPageClose: false,
-          canUseLocalDraftFallback: true,
-        },
-        expectedCalls: [[expect.anything(), { context: { keepalive: true } }]],
-      },
-      {
-        scenario: 'an established collaboration disconnected',
-        session: {
-          connected: false,
-          leader: true,
-          canFlushGraphOnPageClose: false,
-          canUseLocalDraftFallback: false,
-        },
-        expectedCalls: [],
-      },
-    ])(
-      'posts $expectedCalls.length keepalive save(s) when $scenario',
-      async ({ session, expectedCalls }) => {
-        useCollaborationSession(session)
-        const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
-
+    it.each([false, true])(
+      'only saves graph on page close with local fallback set to %s',
+      async (fallback) => {
+        const { result } = renderUseNodesSyncDraft({
+          isCollaborationEnabled: true,
+          initialStoreState: { localDraftFallbackActive: fallback },
+        })
         await act(async () => {
           result.current.syncWorkflowDraftWhenPageClose()
         })
-
-        expect(mockSyncWorkflowDraft.mock.calls).toEqual(expectedCalls)
+        const request = draftRequest(
+          expect.not.objectContaining({ _is_collaborative: expect.anything() }),
+        )
+        const options = { context: { keepalive: true } }
+        expect(mockSyncWorkflowDraft.mock.calls).toEqual(fallback ? [[request, options]] : [])
       },
     )
   })
 
   describe('collaboration', () => {
-    it('saves without confirmation after another collaborator has already cleared the draft', async () => {
-      useCollaborationSession({ connected: true, leader: false })
+    it('skips HTTP writes and confirmation after another collaborator clears the draft', async () => {
       const { result, store, setCanvas } = renderUseNodesSyncDraft({
         isCollaborationEnabled: true,
         initialStoreState: { syncWorkflowDraftIsEmpty: false },
       })
       // The peer's committed clear arrives through CRDT without updating this client's save metadata.
       mockFetchWorkflowDraft.mockResolvedValue(
-        createWorkflowResponseFixture({ hash: 'peer-empty-hash' }),
+        createWorkflowResponseFixture({ hash: 'peer-empty-hash', updated_at: 2 }),
       )
       setCanvas({ nodes: [] })
       const { syncPromise } = await startEmptySave(result)
@@ -1261,26 +1204,16 @@ describe('useNodesSyncDraft', () => {
       expect(store.getState().showConfirm).toBeUndefined()
 
       await act(async () => {
-        await expect(syncPromise).resolves.toEqual({ hash: 'new', updatedAt: 1 })
+        await expect(syncPromise).resolves.toEqual({ hash: 'peer-empty-hash', updatedAt: 2 })
       })
 
       expect(mockFetchWorkflowDraft).toHaveBeenCalledExactlyOnceWith({
         params: { app_id: 'app-1' },
       })
-      expect(mockSyncWorkflowDraft).toHaveBeenCalledExactlyOnceWith(
-        draftRequest(
-          expect.objectContaining({
-            hash: 'peer-empty-hash',
-            graph: expect.objectContaining({ nodes: [], edges: [] }),
-            force: true,
-          }),
-        ),
-      )
-      expect(mockCollaborationRequestWorkflowSync).not.toHaveBeenCalled()
+      expect(mockSyncWorkflowDraft).not.toHaveBeenCalled()
     })
 
     it('confirms a newly populated server draft even when the last local save was empty', async () => {
-      useCollaborationSession({ connected: true, leader: false })
       mockFetchWorkflowDraft.mockResolvedValue(
         createWorkflowResponseFixture({
           hash: 'peer-populated-hash',
@@ -1315,7 +1248,6 @@ describe('useNodesSyncDraft', () => {
     })
 
     it('does not clear a collaborative draft when its persisted state cannot be refreshed', async () => {
-      useCollaborationSession({ connected: true, leader: false })
       mockFetchWorkflowDraft.mockRejectedValue(new Error('Draft refresh failed'))
       const callbacks = { onError: vi.fn(), onSettled: vi.fn() }
       const { result, store } = renderUseNodesSyncDraft({
@@ -1335,7 +1267,6 @@ describe('useNodesSyncDraft', () => {
     })
 
     it('shows the server message when an empty autosave cannot refresh the persisted draft', async () => {
-      useCollaborationSession({ connected: true, leader: false })
       mockFetchWorkflowDraft.mockRejectedValue(draftUnavailableError())
       const { result } = renderUseNodesSyncDraft({
         nodes: [],
@@ -1352,7 +1283,6 @@ describe('useNodesSyncDraft', () => {
     })
 
     it('keeps a newer successful save when another hook finishes an older metadata refresh', async () => {
-      useCollaborationSession({ connected: true, leader: false })
       const olderRefresh = createDeferred<WorkflowResponse>()
       const newerRefresh = createDeferred<WorkflowResponse>()
       mockFetchWorkflowDraft
@@ -1389,17 +1319,13 @@ describe('useNodesSyncDraft', () => {
         await firstSave
       })
 
-      expect(mockSyncWorkflowDraft).toHaveBeenLastCalledWith(
-        draftRequest(
-          expect.objectContaining({ hash: 'new', graph: expect.objectContaining({ nodes: [] }) }),
-        ),
-      )
+      expect(mockSyncWorkflowDraft).not.toHaveBeenCalled()
+      expect(store.getState().syncWorkflowDraftHash).toBe('peer-empty-hash')
     })
 
     it.each(['a node is restored', 'the hook unmounts', 'the graph becomes untrusted'] as const)(
       'skips a collaborative clear when %s during persisted-state refresh',
       async (change) => {
-        useCollaborationSession({ connected: true, leader: false })
         const refresh = createDeferred<WorkflowResponse>()
         mockFetchWorkflowDraft.mockReturnValue(refresh.promise)
         const callbacks = { onError: vi.fn(), onSettled: vi.fn() }
@@ -1412,7 +1338,7 @@ describe('useNodesSyncDraft', () => {
 
         if (change === 'a node is restored') setCanvas({ nodes: [startNode] })
         else if (change === 'the hook unmounts') unmount()
-        else mockCollaborationCanPersistLocalGraph.mockReturnValue(false)
+        else mockCanApply.mockReturnValue(false)
 
         await act(async () => {
           refresh.resolve(createWorkflowResponseFixture({ hash: 'peer-empty-hash' }))
@@ -1426,29 +1352,43 @@ describe('useNodesSyncDraft', () => {
       },
     )
 
-    it('waits for the leader save result when the current user is a follower', async () => {
-      useCollaborationSession({ connected: true, leader: false })
+    it('waits for graph and environment writes before allowing a draft read', async () => {
+      const acknowledgements = createDeferred()
+      mockWaitForDraftWrites.mockReturnValueOnce(acknowledgements.promise)
       const callbacks = { onSuccess: vi.fn(), onError: vi.fn(), onSettled: vi.fn() }
-      const { result, store } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
-
-      await act(async () => {
-        await result.current.doSyncWorkflowDraft(false, callbacks)
-      })
-
-      expect(mockCollaborationRequestWorkflowSync).toHaveBeenCalled()
-      expect(mockSyncWorkflowDraft).not.toHaveBeenCalled()
-      expect(store.getState()).toMatchObject({
-        syncWorkflowDraftHash: 'remote-hash',
-        draftUpdatedAt: 2000,
-      })
+      const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
+      const pending = result.current.doSyncWorkflowDraft(false, callbacks)
+      expect(callbacks.onSuccess).not.toHaveBeenCalled()
+      expect(mockWaitForDraftWrites).toHaveBeenCalledExactlyOnceWith('app-1')
+      acknowledgements.resolve()
+      await pending
       expect(callbacks.onSuccess).toHaveBeenCalledOnce()
       expect(callbacks.onError).not.toHaveBeenCalled()
       expect(callbacks.onSettled).toHaveBeenCalledOnce()
+      expect(mockSyncWorkflowDraft).not.toHaveBeenCalled()
+      expect(mockFetchWorkflowDraft).not.toHaveBeenCalled()
     })
 
-    it('reports a failed leader save to the follower caller', async () => {
-      useCollaborationSession({ connected: true, leader: false })
-      mockCollaborationRequestWorkflowSync.mockRejectedValue(new Error('sync timeout'))
+    it('reads the projected draft to confirm persistence after ACKs for HITL migration', async () => {
+      const acknowledgements = createDeferred()
+      mockWaitForDraftWrites.mockReturnValueOnce(acknowledgements.promise)
+      const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
+      const pending = result.current.doSyncWorkflowDraft(true, undefined, {
+        confirmPersistence: true,
+      })
+      expect(mockFetchWorkflowDraft).not.toHaveBeenCalled()
+      await act(async () => {
+        acknowledgements.resolve()
+        await pending
+      })
+      expect(mockFetchWorkflowDraft).toHaveBeenCalledExactlyOnceWith({
+        params: { app_id: 'app-1' },
+      })
+      expect(mockSyncWorkflowDraft).not.toHaveBeenCalled()
+    })
+
+    it('reports a failed CRDT acknowledgement to the caller', async () => {
+      mockWaitForDraftWrites.mockRejectedValue(new Error('sync timeout'))
       const callbacks = { onSuccess: vi.fn(), onError: vi.fn(), onSettled: vi.fn() }
       const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
 
@@ -1464,9 +1404,8 @@ describe('useNodesSyncDraft', () => {
       expect(toastError).not.toHaveBeenCalled()
     })
 
-    it('reports a failed leader save of a follower autosave', async () => {
-      useCollaborationSession({ connected: true, leader: false })
-      mockCollaborationRequestWorkflowSync.mockRejectedValue(new Error('sync timeout'))
+    it('reports a failed acknowledgement during autosave', async () => {
+      mockWaitForDraftWrites.mockRejectedValue(new Error('sync timeout'))
       const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
 
       await act(async () => {
@@ -1474,60 +1413,6 @@ describe('useNodesSyncDraft', () => {
       })
 
       expect(toastError).toHaveBeenCalledExactlyOnceWith('requestErrors.generic.unknown')
-    })
-
-    it('saves a directed sync request locally even before leader status arrives', async () => {
-      useCollaborationSession({ connected: true, leader: false })
-      const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
-
-      await act(async () => {
-        await result.current.doSyncWorkflowDraft(false, undefined, { forceLocal: true })
-      })
-
-      expect(mockCollaborationRequestWorkflowSync).not.toHaveBeenCalled()
-      expect(mockSyncWorkflowDraft).toHaveBeenCalled()
-    })
-
-    it('does not queue a directed local save behind the requester waiting for its ack', async () => {
-      useCollaborationSession({ connected: true, leader: false })
-      let resolveRemoteSync: ((result: { hash: string; updatedAt: number }) => void) | undefined
-      mockCollaborationRequestWorkflowSync.mockReturnValueOnce(
-        new Promise((resolve) => {
-          resolveRemoteSync = resolve
-        }),
-      )
-      const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
-
-      let requesterSync: Promise<unknown> | undefined
-      await act(async () => {
-        requesterSync = result.current.doSyncWorkflowDraft()
-        await Promise.resolve()
-      })
-
-      await act(async () => {
-        await result.current.doSyncWorkflowDraft(false, undefined, { forceLocal: true })
-      })
-
-      expect(mockSyncWorkflowDraft).toHaveBeenCalledTimes(1)
-
-      resolveRemoteSync?.({ hash: 'remote-hash', updatedAt: 2 })
-      await act(async () => {
-        await requesterSync
-      })
-    })
-
-    it('does not persist an untrusted collaborative graph', async () => {
-      useCollaborationSession({ connected: true, leader: true, canPersistLocalGraph: false })
-      const callbacks = { onError: vi.fn(), onSettled: vi.fn() }
-      const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
-
-      await act(async () => {
-        await expect(result.current.doSyncWorkflowDraft(false, callbacks)).resolves.toBeNull()
-      })
-
-      expect(mockSyncWorkflowDraft).not.toHaveBeenCalled()
-      expect(callbacks.onError).not.toHaveBeenCalled()
-      expect(callbacks.onSettled).toHaveBeenCalledOnce()
     })
   })
 })

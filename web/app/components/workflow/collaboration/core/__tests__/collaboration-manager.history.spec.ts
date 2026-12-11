@@ -18,15 +18,13 @@ afterEach(cleanup)
 const relay = (source: Session, target: Session) => {
   const updates = source.emit.mock.calls.filter(([event]) => event === 'graph_event')
   expect(updates.length).toBeGreaterThan(0)
-  for (const [, bytes] of updates) target.receive('graph_update', bytes)
+  updates.forEach(([, payload], seq) => target.receive('graph_update', { ...payload, seq }))
   source.emit.mockClear()
 }
 
 const replicas = async (nodes: Node[], edges: Edge[] = []) => {
   const a = await createSession({ nodes, edges })
-  const b = await createSession({ role: 'follower' })
-  b.receive('graph_update', a.snapshot())
-  a.emit.mockClear()
+  const b = await createSession({ server: a.server })
   await vi.runAllTimersAsync()
   return { a, b }
 }

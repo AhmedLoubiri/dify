@@ -12,8 +12,8 @@ import UpdateDSLModal from '../update-dsl-modal'
 
 const mockEmit = vi.fn()
 const mockEmitWorkflowUpdate = vi.hoisted(() => vi.fn())
-const mockIsCollaborationConnected = vi.hoisted(() => vi.fn(() => true))
-const mockReplaceGraphFromCommittedDraft = vi.hoisted(() => vi.fn((..._args: unknown[]) => true))
+const mockUsesServerDraft = vi.hoisted(() => vi.fn(() => true))
+const mockResyncDraftIfEpochChanged = vi.hoisted(() => vi.fn((..._args: unknown[]) => true))
 
 vi.mock('@/app/notifications', () => ({
   toast: {
@@ -47,8 +47,9 @@ vi.mock('@/service/workflow', () => ({
 vi.mock('../collaboration/core/collaboration-manager', () => ({
   collaborationManager: {
     emitWorkflowUpdate: mockEmitWorkflowUpdate,
-    isConnected: mockIsCollaborationConnected,
-    replaceGraphFromCommittedDraft: mockReplaceGraphFromCommittedDraft,
+    usesServerDraft: mockUsesServerDraft,
+    isDraftAccessBlocked: () => false,
+    resyncDraftIfEpochChanged: mockResyncDraftIfEpochChanged,
   },
 }))
 
@@ -105,8 +106,8 @@ describe('UpdateDSLModal', () => {
       status: DSLImportStatus.COMPLETED,
       app_id: 'app-1',
     })
-    mockIsCollaborationConnected.mockReturnValue(true)
-    mockReplaceGraphFromCommittedDraft.mockReturnValue(true)
+    mockUsesServerDraft.mockReturnValue(true)
+    mockResyncDraftIfEpochChanged.mockReturnValue(true)
     mockHandleCheckPluginDependencies.mockResolvedValue(undefined)
   })
 
@@ -182,19 +183,17 @@ describe('UpdateDSLModal', () => {
     await user.click(screen.getByRole('button', { name: 'workflow.common.overwriteAndImport' }))
 
     await waitFor(() => expect(defaultProps.onOpenChange).toHaveBeenCalledTimes(1))
-    const [appId, nodes, edges] = mockReplaceGraphFromCommittedDraft.mock.calls[0]!
-    expect(appId).toBe('app-1')
-    expect(nodes).toEqual([expect.objectContaining({ id: 'imported-start' })])
-    expect(edges).toEqual([])
+    expect(mockResyncDraftIfEpochChanged).toHaveBeenCalledExactlyOnceWith('app-1', undefined)
     expect(mockEmitWorkflowUpdate).toHaveBeenCalledWith('app-1')
     expect(defaultProps.onImport).toHaveBeenCalledTimes(1)
     expect(mockEmit).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'WORKFLOW_DATA_UPDATE',
-        payload: expect.objectContaining({ nodes, edges, hash: 'imported-hash' }),
+        payload: expect.objectContaining({ hash: 'imported-hash' }),
       }),
     )
-    expect(mockReplaceGraphFromCommittedDraft.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(mockEmit.mock.calls[0]?.[0].payload).not.toHaveProperty('nodes')
+    expect(mockResyncDraftIfEpochChanged.mock.invocationCallOrder[0]).toBeLessThan(
       mockEmit.mock.invocationCallOrder[0]!,
     )
     expect(mockEmit.mock.invocationCallOrder[0]).toBeLessThan(
@@ -204,7 +203,7 @@ describe('UpdateDSLModal', () => {
 
   it('updates the imported canvas when collaboration is disconnected', async () => {
     const user = userEvent.setup()
-    mockIsCollaborationConnected.mockReturnValue(false)
+    mockUsesServerDraft.mockReturnValue(false)
     renderModal()
 
     await user.upload(
@@ -214,14 +213,14 @@ describe('UpdateDSLModal', () => {
     await user.click(screen.getByRole('button', { name: 'workflow.common.overwriteAndImport' }))
 
     await waitFor(() => expect(defaultProps.onOpenChange).toHaveBeenCalledTimes(1))
-    expect(mockReplaceGraphFromCommittedDraft).not.toHaveBeenCalled()
+    expect(mockResyncDraftIfEpochChanged).not.toHaveBeenCalled()
     expect(mockEmit).toHaveBeenCalledWith(expect.objectContaining({ type: 'WORKFLOW_DATA_UPDATE' }))
   })
 
-  it('reloads instead of showing a graph that collaboration cannot accept', async () => {
+  it('reloads when the committed import metadata cannot be loaded', async () => {
     const user = userEvent.setup()
     const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
-    mockReplaceGraphFromCommittedDraft.mockReturnValue(false)
+    mockFetchWorkflowDraft.mockRejectedValueOnce(new Error('Draft unavailable'))
     renderModal()
 
     await user.upload(
@@ -457,7 +456,7 @@ describe('UpdateDSLModal', () => {
     expect(toast.success).toHaveBeenCalledWith('workflow.common.importSuccess', undefined)
     expect(defaultProps.onOpenChange).not.toHaveBeenCalled()
     expect(mockEmitWorkflowUpdate).toHaveBeenCalledWith('app-1')
-    expect(mockReplaceGraphFromCommittedDraft).not.toHaveBeenCalled()
+    expect(mockResyncDraftIfEpochChanged).not.toHaveBeenCalled()
     expect(mockHandleCheckPluginDependencies).not.toHaveBeenCalled()
     expect(reload).toHaveBeenCalledTimes(1)
     reload.mockRestore()

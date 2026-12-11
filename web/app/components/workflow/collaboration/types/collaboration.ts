@@ -1,4 +1,4 @@
-export type JoinFailure = 'denied' | 'unavailable' | 'session_unavailable'
+export type JoinFailure = 'denied' | 'deleted' | 'unauthorized' | 'upgrade_required' | 'unavailable'
 
 export type OnlineUser = {
   user_id: string
@@ -40,17 +40,14 @@ export type CollaborationState = {
 type CollaborationEventType =
   | 'mouse_move'
   | 'vars_and_features_update'
-  | 'sync_request'
   | 'app_meta_update'
   | 'workflow_update'
   | 'comments_update'
   | 'node_panel_presence'
   | 'app_publish_update'
-  | 'graph_resync_request'
   | 'workflow_restore_intent'
   | 'workflow_restore_complete'
   | 'workflow_history_action'
-  | 'graph_view_state'
 
 export type CollaborationUpdate = {
   type: CollaborationEventType
@@ -59,25 +56,36 @@ export type CollaborationUpdate = {
   timestamp: number
 }
 
-export type WorkflowSyncResult = {
+export type WorkflowJoin = {
+  workflow_id: string
+  protocol_version: 2
+  epoch?: number
+  clientVersion?: Uint8Array | string
+}
+
+export type GraphSync = {
+  resetRequired: boolean
+  epoch: number
+  seq: number
+  serverVersion: Uint8Array
+  serverDelta?: Uint8Array
+  snapshot?: Uint8Array
+}
+
+export type GraphUpdate = {
+  epoch: number
+  seq: number
+  delta: Uint8Array
+}
+
+export type DraftSaved = {
+  epoch: number
+  seq: number
   hash: string
   updatedAt: number
 }
 
-export type WorkflowSyncAcknowledgement =
-  | ({ success: true } & WorkflowSyncResult)
-  | { success: false; error?: string }
-
-export type WorkflowSyncRequest = {
-  requestId?: string
-  acknowledge: (result: WorkflowSyncAcknowledgement) => void
-}
-
-export type GraphReloadRequest = {
-  generation: number
-  token: number
-  attempt: number
-}
+export type GraphReset = Omit<DraftSaved, 'seq'> & { snapshot: Uint8Array }
 
 export type RestoreIntentData = {
   versionId: string

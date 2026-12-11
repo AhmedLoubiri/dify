@@ -13,14 +13,18 @@ export const syncHumanInputDraft = async (
   let saved = false
   let failed = false
   let cause: unknown
-  const result = await syncDraft(true, {
-    onSuccess: () => {
-      saved = true
+  const result = await syncDraft(
+    true,
+    {
+      onSuccess: () => {
+        saved = true
+      },
+      onError: (error?: unknown) => {
+        failed = true
+        cause = error
+      },
     },
-    onError: (error?: unknown) => {
-      failed = true
-      cause = error
-    },
-  })
+    { confirmPersistence: true },
+  )
   if (failed || (!saved && result == null)) throw new HumanInputDraftSyncError({ cause })
 }
