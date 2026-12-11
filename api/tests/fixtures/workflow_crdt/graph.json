@@ -1,0 +1,74 @@
+{
+  "nodes": [
+    {
+      "id": "start", "type": "custom", "position": { "x": 0, "y": 0 },
+      "data": {
+        "type": "start", "title": "Start", "desc": "", "selected": true, "_isTempNode": true,
+        "variables": [{ "variable": "query", "label": "Query", "type": "text-input", "required": true }]
+      }
+    },
+    {
+      "id": "llm", "type": "custom", "position": { "x": 160.5, "y": 0 }, "width": 240,
+      "sourcePosition": "right", "targetPosition": "left",
+      "data": {
+        "type": "llm", "title": "Generate", "desc": "",
+        "prompt_template": [{ "role": "system", "text": "Summarize the input." }],
+        "model": { "mode": "chat", "name": "test-model", "completion_params": { "temperature": 0.5 } },
+        "_connectedSourceHandleIds": ["source"]
+      }
+    },
+    {
+      "id": "tool", "type": "custom", "position": { "x": 440, "y": 0 },
+      "data": {
+        "type": "tool", "title": "Search", "desc": "",
+        "variables": [{ "variable": "summary", "value_selector": ["llm", "text"] }],
+        "parameters": [{ "name": "query", "type": "string" }]
+      }
+    },
+    {
+      "id": "iteration", "type": "custom", "position": { "x": 440, "y": 180 },
+      "data": {
+        "type": "iteration", "title": "Iterate", "desc": "",
+        "_children": [{ "nodeId": "iteration-child", "nodeType": "loop" }]
+      }
+    },
+    {
+      "id": "iteration-child", "type": "custom", "parentId": "iteration", "position": { "x": 24, "y": 40 },
+      "data": { "type": "loop", "title": "Nested loop", "desc": "", "isInIteration": true, "iteration_id": "iteration" }
+    },
+    {
+      "id": "iteration-grandchild", "type": "custom", "parentId": "iteration-child", "position": { "x": 24, "y": 40 },
+      "data": { "type": "code", "title": "Calculate", "desc": "", "isInLoop": true, "loop_id": "iteration-child" }
+    },
+    {
+      "id": "loop", "type": "custom", "position": { "x": 160, "y": 180 },
+      "data": {
+        "type": "loop", "title": "Retry", "desc": "",
+        "_children": [
+          { "nodeId": "removed-child", "nodeType": "code" },
+          { "nodeId": "loop-child-b", "nodeType": "answer" }
+        ]
+      }
+    },
+    {
+      "id": "loop-child-a", "type": "custom", "parentId": "loop", "position": { "x": 24, "y": 40 },
+      "data": { "type": "code", "title": "First", "desc": "" }
+    },
+    {
+      "id": "loop-child-b", "type": "custom", "parentId": "loop", "position": { "x": 120, "y": 40 },
+      "data": { "type": "code", "title": "Second", "desc": "" }
+    }
+  ],
+  "edges": [
+    {
+      "id": "start-llm", "source": "start", "target": "llm",
+      "data": { "sourceType": "start", "targetType": "llm", "_connectedNodeIsSelected": true }
+    },
+    { "id": "llm-tool", "source": "llm", "target": "tool" },
+    { "id": "start-iteration", "source": "start", "target": "iteration" },
+    { "id": "iteration-child-link", "source": "iteration-child", "target": "iteration-grandchild" },
+    { "id": "start-loop", "source": "start", "target": "loop" },
+    { "id": "loop-children", "source": "loop-child-a", "target": "loop-child-b" }
+  ],
+  "viewport": { "x": 12, "y": -25, "zoom": 0.8 }
+}

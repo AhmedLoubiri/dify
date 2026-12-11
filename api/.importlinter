@@ -2913,6 +2913,23 @@ forbidden_modules =
 # so only direct imports are checked here.
 allow_indirect_imports = True
 
+[importlinter:contract:workflow-crdt-store-boundary]
+name = Workflow CRDT store is framework and persistence neutral
+type = forbidden
+source_modules =
+    services.workflow_crdt_store
+forbidden_modules =
+    configs
+    controllers
+    core
+    extensions
+    flask
+    models
+    repositories
+    sqlalchemy
+    tasks
+    werkzeug
+
 [importlinter:contract:app-draft-definition-service-boundary]
 name = App draft definition service, contracts and errors are framework and persistence neutral
 type = forbidden

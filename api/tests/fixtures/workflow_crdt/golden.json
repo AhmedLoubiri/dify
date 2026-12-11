@@ -1,0 +1,438 @@
+{
+  "python": {
+    "snapshot": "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",
+    "version": "AZTw6bSe+rLAiwHqAQ==",
+    "projected": {
+      "nodes": [
+        {
+          "data": {
+            "title": "Iterate",
+            "type": "iteration",
+            "desc": "",
+            "_children": [
+              {
+                "nodeId": "iteration-child",
+                "nodeType": "loop"
+              }
+            ]
+          },
+          "position": {
+            "x": 440,
+            "y": 180
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "iteration"
+        },
+        {
+          "data": {
+            "model": {
+              "mode": "chat",
+              "name": "test-model",
+              "completion_params": {
+                "temperature": 0.5
+              }
+            },
+            "title": "Generate",
+            "prompt_template": [
+              {
+                "role": "system",
+                "text": "Summarize the input."
+              }
+            ],
+            "type": "llm",
+            "_connectedSourceHandleIds": [
+              "source"
+            ],
+            "desc": ""
+          },
+          "width": 240,
+          "position": {
+            "x": 160.5,
+            "y": 0
+          },
+          "sourcePosition": "right",
+          "type": "custom",
+          "targetPosition": "left",
+          "id": "llm"
+        },
+        {
+          "data": {
+            "title": "Retry",
+            "type": "loop",
+            "desc": "",
+            "_children": [
+              {
+                "nodeId": "loop-child-b",
+                "nodeType": "code"
+              },
+              {
+                "nodeId": "loop-child-a",
+                "nodeType": "code"
+              }
+            ]
+          },
+          "position": {
+            "x": 160,
+            "y": 180
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "loop"
+        },
+        {
+          "data": {
+            "title": "Start",
+            "type": "start",
+            "desc": "",
+            "variables": [
+              {
+                "required": true,
+                "type": "text-input",
+                "label": "Query",
+                "variable": "query"
+              }
+            ]
+          },
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "start"
+        },
+        {
+          "data": {
+            "parameters": [
+              {
+                "type": "string",
+                "name": "query"
+              }
+            ],
+            "title": "Search",
+            "type": "tool",
+            "desc": "",
+            "variables": [
+              {
+                "value_selector": [
+                  "llm",
+                  "text"
+                ],
+                "variable": "summary"
+              }
+            ]
+          },
+          "position": {
+            "x": 440,
+            "y": 0
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "tool"
+        },
+        {
+          "parentId": "iteration",
+          "data": {
+            "iteration_id": "iteration",
+            "title": "Nested loop",
+            "isInIteration": true,
+            "type": "loop",
+            "desc": "",
+            "_children": [
+              {
+                "nodeId": "iteration-grandchild",
+                "nodeType": "code"
+              }
+            ]
+          },
+          "position": {
+            "x": 24,
+            "y": 40
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "iteration-child"
+        },
+        {
+          "parentId": "loop",
+          "data": {
+            "type": "code",
+            "desc": "",
+            "title": "First"
+          },
+          "position": {
+            "x": 24,
+            "y": 40
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "loop-child-a"
+        },
+        {
+          "parentId": "loop",
+          "data": {
+            "type": "code",
+            "desc": "",
+            "title": "Second"
+          },
+          "position": {
+            "x": 120,
+            "y": 40
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "loop-child-b"
+        },
+        {
+          "parentId": "iteration-child",
+          "data": {
+            "title": "Calculate",
+            "loop_id": "iteration-child",
+            "isInLoop": true,
+            "type": "code",
+            "desc": ""
+          },
+          "position": {
+            "x": 24,
+            "y": 40
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "iteration-grandchild"
+        }
+      ],
+      "edges": [
+        {
+          "target": "iteration-grandchild",
+          "source": "iteration-child",
+          "id": "iteration-child-link"
+        },
+        {
+          "target": "tool",
+          "source": "llm",
+          "id": "llm-tool"
+        },
+        {
+          "target": "loop-child-b",
+          "source": "loop-child-a",
+          "id": "loop-children"
+        },
+        {
+          "target": "iteration",
+          "source": "start",
+          "id": "start-iteration"
+        },
+        {
+          "target": "llm",
+          "source": "start",
+          "data": {
+            "sourceType": "start",
+            "targetType": "llm"
+          },
+          "id": "start-llm"
+        },
+        {
+          "target": "loop",
+          "source": "start",
+          "id": "start-loop"
+        }
+      ]
+    }
+  },
+  "javascript": {
+    "deleteParent": "bG9ybwAAAAAAAAAAAAAAANICTU4ABFIAAXUBARwCAQAAAAAAAAAUeJrm0cuAiwEBAQEBAegBAAAABQEAAAEABgEEAQAAAhAJaXRlcmF0aW9uBW5vZGVzAA4BBAIBAAIBAAIBCAIBAQAA",
+    "editChild": "bG9ybwAAAAAAAAAAAAAAAP8Dy/gABIYBAAJ1AgEcAgIAAAAAAAAAFHia5tHLgIsBAQEBAQHoAQAAAAUBAAABAAsCBAAAAXYEAAEBThAFdGl0bGUEbmFtZQR0eXBlABABBAMDAAIDAwACAgQLAgQBAC0FFkVkaXRlZCBieSBjb2xsYWJvcmF0b3IHAQgCAQUFbGltaXQCBQZudW1iZXI=",
+    "appendPrompt": "bG9ybwAAAAAAAAAAAAAAAA3aGPsABHACAXcBARkCAgAAAAAAAAAUeJrm0cuAiwABAQAAAAAABQEAAAEABgEEAAEBLgoEcm9sZQR0ZXh0AA4BBAIBAAIBAgIBCwIBAQAnBwEIAgAFBHVzZXIBBRlVc2UgdGhlIHN1cHBsaWVkIGNvbnRleHQu",
+    "snapshot": "bG9ybwAAAAAAAAAAAAAAAOOWYMkAA3kGAABMT1JPAAQiTRhgQII0BgAAkgABdQEBHAIBAAEAkRR4mubRy4CLAQEAEOgXAPElBQEAAAEABgEEAQAAAhAJaXRlcmF0aW9uBW5vZGVzAA4BBAIBAAIBAAIBCAIBAQAABwUAAk0AYgN1AwEcAgwAD1oACMAQAwQAAAF2BAABAU4FAPByLhoFdGl0bGUEbmFtZQR0eXBlBHJvbGUEdGV4dAASAQQEAQAEAgQFAAIAAgYLAgYBAFQFFkVkaXRlZCBieSBjb2xsYWJvcmF0b3IHAQgCAQUFbGltaXQCBQZudW1iZXIHAQgCAwUEdXNlcgQFGVVzZSB0aGUgc3VwcGxpZWQgY29uaQBgLgACAGZy2QDwEwQAAgB2dgOU8Om0nvqywIsB6gECBgECAAwAi4DL0eaaeBTeAHYAdQB1ARABPwEBFQACOwEwgQEYPAEgagQUAAAFAGAMBAABABQKABAYBQAQJg8AEC4KABA2BQAQQg8AEEoFABBODwAQUgUAEF4FABBoBQAQdgUAIIIBBgARkAYAEZwGABGoBgARsgYAEcAGABHIBgAg1gF7AMFslAQFc3RhcnQCaWRSAVAIcG9zacUBwwF4AXkOc291cmNlUBMAdA50YXJnZXQPAFMEZGF0YZIB9A9kZXNjCXZhcmlhYmxlcwhyZXF1aXJlZAVsYWJlbAgZAPcKA2xsbQV3aWR0aA9wcm9tcHRfdGVtcGxhdMkBcAVtb2RlbAQGAAHoAXARY29tcGxlkwCAX3BhcmFtcws1AABrAvEAdXJlGV9jb25uZWN0ZWRTrADxD0hhbmRsZUlkcwR0b29sDnZhbHVlX3NlbGVjdG9yCkEAVmV0ZXJzrgKwCV9jaGlsZHJlbga4AjBJZAgHAFVUeXBlD9ICES0jAPQACHBhcmVudElkDWlzSW5J7wIVDCcARV9pZBQNAGItZ3JhbmQ5AAAwANBMb29wB2xvb3BfaWQECAAQDAUAAloAKC1hDQAhYgmTAVItbGxtBnMBEgaJARIKBwBSVHlwZQoZAAALAFAIbGxtLe4AEg83AAWCAAeMAAGHAGItbGluawolAAB8ABANBQACgQAjcmW2A/ELBWVkZ2VzAO0BAQRcAwACCgABAgYABQIFCAwKAGIJAgEACQ4WAGIJAgEEExYMADADFxohAFMIAAMbHgkAIx8iGwAgIyYSAFIEAAMnKgkA9hkBAgoAhAEBAAYCAQYEAgMLDgQCBRUeGwQCGQYCEg8LDgIOISgKAjEEHwBiCRU4Nzo3EQD2BwsLDgIoBj8EAg8GAjYzCw4CMgQCAUcPAFc4BAIBTSsAUxZPBAIRKwAmQFEMAPIDQgoIAgPqAQsD6gEBAKgICQAFCgP2AwUGY3VzdG9tCAIEAwAFAwAAABsAIAVTLAPQBQAJAQcBCAQMAQIFChQE8AMtaW5wdXQNBQVRdWVyeQ4FBXEIADEJAAXxAgZQAEAEQGQQ6wMAVwD0AQUFcmlnaHQFBGxlZnQD8AEuAEAIR2Vu3QITZWYA8gYCEgUGc3lzdGVtEwUUU3VtbWFyaXqbBAF2ALAuCAMVBQRjaGF0Fo0AMHN0LTsDgWwXCAEYBD/gbgBSAAcBBQY7AjEJAAUZAwjlACS4A+YAAxsAZFNlYXJjaIAAMhsHAsgAAWgFQQ4FB3OFABF5BAG2AgIFBnN0cmluZxb2AAZcAwxnACG0AU4BByEAEgdHAzBlBQCUBSwfBXQDISAFLAMtCQAaAAhcAFgYBQMoAFgAAOgA0Wxvb3AFC05lc3RlZCANACcAAXsANwkABSEDBq0DD1gAAAyVAABeALBjb2RlBQlDYWxjdcEEPQUAAaIAACcAAXgABgICNQOgAQYBAdkAsAUFUmV0cnkFAAcC/wCCDXJlbW92ZWSWAxIgZwAAGQAJIAS5IAUGYW5zd2VyCQAZAB9hvAAAAWYAAIoAAbEAcAVGaXJzdAXTAgg5ABhiOQAi+ABOAQo6AMEGU2Vjb25kBQAIBCwQAhMtMANDCAgCLgsAES8ZACYBBcAEMggDLHECEy0bAAWtBAAaAAaNAQRNACwBBcUEACgAD6gBAh0tcAEYAdEBBvIEAEIAAcwABmUABwUFAB4ACQsBGi1TASoBBScFwAAAUgAYASIBOAEFAAAAAADG/oGjAQAAAAUAAAAMAAAAAAAAAAABAAAAAAEMAIuAy9HmmngUAAAAALzvp1RMBgAArwcAAExPUk8ABCJNGGBAgm4HAADzSAACAQAFbm9kZXMBBgRkYXRhBwGU8Om0nvqywIsBDAEIcG9zaXRpb24GAgF4AwABeQMADnNvdXJjZVBvc2l0aW9uAAR0eXBlBAZjdXN0b20OdGFyZ2V0UDYA9xwAAmlkBAVzdGFydAABFHia5tHLgIsABgABAAMABAAFAAIJBAAGAAAAAAMBdwDAAAEEBXRpdGxlBAVTOwACYgACRwD4AgRkZXNjBAAJdmFyaWFibGVzsAAnFAJmAOcJAAgABwAKCQQADAAAAOgAHQfoALkmAQV3aWR0aAPgA/EAEAI5AE8AEGRA+AAAYwQFcmlnaJwAD/4AA+cEBGxlZnQCaWQEA2xsbZsA8AITAA0ADwAQABEADgASCQQAE2gACQMBwBgBBgVtb2RlbAYDBAgA8AMEBGNoYXQEbmFtZQQKdGVzdC0WAPATbBFjb21wbGV0aW9uX3BhcmFtcwYBC3RlbXBlcmF0dXJlAlkAQwAA4D9QAUAIR2VuGwCQZQ9wcm9tcHRfLABIbGF0ZUYBIi4C1QAAtQDBGV9jb25uZWN0ZWRT9wHSSGFuZGxlSWRzBQEEBgoCA5MBB+AA8AAaABYAGQAXABUAFAkEABuDAA9nAgkbQmcCL/AGcAEAD2gCD1cEdG9vbIYA8AAhABwAHgAfACAAHQkEACGGAAlkAUE2AQUKNQFJZXRlckgCI04CMAFyBlNlYXJjaBABAWAAA+0AD4ACAxhKgALQJAAnACMAIgAlCQQAKX0ADwMBCR9eAwEBMugCDmIBD2wDFzAJaXTgATdpb24JAfAALwAqACwALQAuACsJBAAvjAAJCQEVUnADIQdJPwASZfEABk0ABPYA4F9jaGlsZHJlbgUBBgIGNwRFSWQED3QAES0fABAIGACnVHlwZQQEbG9vcIkAsDMAMgAxADAJBAA0hQAGEQGYBwhwYXJlbnRJwgANjwQbdiUBXzABeQNQIwEeDK8AB6AA8AI7ADUAOgA3ADgAOQA2CQQAO6YACSsBgmgBBQ1pc0luKAFSaW9uAQEsAQHrAAMnARUMEQEoX2nRAANVAvQKFkVkaXRlZCBieSBjb2xsYWJvcmF0b3IAAiEFAncE8AEAAAA+AD8AQAF1ADwJBABBEgAPMgECDNEADTgBL5ABOQEyFRTXAGEtZ3JhbmTtAQc+AfACSABCAEcARABFAEYAQwkEAEiyAAk+AUOCAQEFBQFhCUNhbGN1ewQAJQIAKQEMyAAQCGkBRUxvb3BkAUNjb2RlZAEHeADQSwBMAE0ASgBJCQQATnQABiYBHQYMARyoDAEvwAJqAyMB8QEHhgDwAFQATwBRAFIAUwBQCQQAVIgACfwAJZwBZgNuBVJldHJ5OAIHXwMWAl8DjQ1yZW1vdmVkXQMADgEGJwAQDEcBAiQAJi1igwN3BmFuc3dlcqkAsFgAVwBWAFUJBABZpQAGLQEHhQMB3QANPAEcwDwBD4EDIwiqABdhmQDwAmAAWgBfAFwAXQBeAFsJBABgnwAJRAFDsgEBAzcBAP0AAwsCA1ICWAVGaXJzZwiQYwBiAGEJBABkSAAP5wAYHNbnAC/wAWkEIgjoABdi6ADwAmsAZQBqAGcAaABpAGYJBABroAAJ6AAfyOgACXcGU2Vjb25kUQB2bgBtAGwADRIAaAoAAAABBFAI5AwBAQYECHJlcXVpcmVkUQP0Cgp0ZXh0LWlucHV0BWxhYmVsBAVRdWVyeQheCTAEBXEQAAW7CbgBAwIBAAIBFgIBAHAAHRdwAPAEJgECBgIEcm9sZQQGc3lzdGVtBGwA8QEEFFN1bW1hcml6ZSB0aGUgewAULioAUgR1c2VyKAAyGVVzIgDAc3VwcGxpZWQgY29uQgAdLiYF+AABAwMDAAIDAzArBAMA6gGYAB0lmADxB0IBAQYCDnZhbHVlX3NlbGVjdG9yBQKgCREEegAG+wAhB3OrAA39ABtM/QAfJ2UAAAD9AAGsCQJAAQK0AnUGc3RyaW5nGwBTbGltaXQbAG9udW1iZXLcAAYiUE3cAOYHAIAFZWRnZXMAAQAGDfIDYnJlbgYDBnwLCngCBKQJCBUAEGGTCgo+ABEPpAsVLeIFBk4ABgUIBEsAAokLAEQADDYAByIGAR0GVi1saW5rSwAHHwAGQQYEVgAM/gUAYAAHMQAGUABQCGxsbS3rCQZZAAGaCQRJAAC3CgA9AAUoABIJ3ABUbGxtBgQkAQAlAAQxAALQAAHuBDIGAgpyCQG/CAIZABIKVwEBEgAANwAAXAAGUwATCl0AN29vcJAAAJoBCl8AADYABywABqwDwQByAHAAdABxAG8Ac+ABAD4JAOABEAhtAAiYCygYAcUBGGIbADLIAQGtAAgVACwAAVQBCB4AIWgBNgEIEwAnNgFxAQaiAQgjACmCAYUACS4OMbIBATgGCDAARpwBAQFCAgA6AwECAATqCPA1AHUBNAFBAQwBTgFZAWQBAAEbAAB/AOEAggFgAuYCYwPvA3QEGgWmBVgGzAZUB/kHmAjgCIAJyQk5CtEKNgutC40NGAAAAAAAYzPLYQEAAAAFAAAADQAAFHia5tHLgIsAAAAAAQcAgAVub2Rlc2M+BQyGBwAAAAAAAA==",
+    "version": "A5Tw6bSe+rLAiwHqAQIGAQI=",
+    "projected": {
+      "nodes": [
+        {
+          "data": {
+            "model": {
+              "mode": "chat",
+              "name": "test-model",
+              "completion_params": {
+                "temperature": 0.5
+              }
+            },
+            "title": "Generate",
+            "prompt_template": [
+              {
+                "role": "system",
+                "text": "Summarize the input."
+              },
+              {
+                "role": "user",
+                "text": "Use the supplied context."
+              }
+            ],
+            "type": "llm",
+            "_connectedSourceHandleIds": [
+              "source"
+            ],
+            "desc": ""
+          },
+          "width": 240,
+          "position": {
+            "x": 160.5,
+            "y": 0
+          },
+          "sourcePosition": "right",
+          "type": "custom",
+          "targetPosition": "left",
+          "id": "llm"
+        },
+        {
+          "data": {
+            "title": "Retry",
+            "type": "loop",
+            "desc": "",
+            "_children": [
+              {
+                "nodeId": "loop-child-b",
+                "nodeType": "code"
+              },
+              {
+                "nodeId": "loop-child-a",
+                "nodeType": "code"
+              }
+            ]
+          },
+          "position": {
+            "x": 160,
+            "y": 180
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "loop"
+        },
+        {
+          "data": {
+            "title": "Start",
+            "type": "start",
+            "desc": "",
+            "variables": [
+              {
+                "required": true,
+                "type": "text-input",
+                "label": "Query",
+                "variable": "query"
+              }
+            ]
+          },
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "start"
+        },
+        {
+          "data": {
+            "parameters": [
+              {
+                "type": "string",
+                "name": "query"
+              },
+              {
+                "type": "number",
+                "name": "limit"
+              }
+            ],
+            "title": "Search",
+            "type": "tool",
+            "desc": "",
+            "variables": [
+              {
+                "value_selector": [
+                  "llm",
+                  "text"
+                ],
+                "variable": "summary"
+              }
+            ]
+          },
+          "position": {
+            "x": 440,
+            "y": 0
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "tool"
+        },
+        {
+          "parentId": "loop",
+          "data": {
+            "type": "code",
+            "desc": "",
+            "title": "First"
+          },
+          "position": {
+            "x": 24,
+            "y": 40
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "loop-child-a"
+        },
+        {
+          "parentId": "loop",
+          "data": {
+            "type": "code",
+            "desc": "",
+            "title": "Second"
+          },
+          "position": {
+            "x": 120,
+            "y": 40
+          },
+          "sourcePosition": null,
+          "type": "custom",
+          "targetPosition": null,
+          "id": "loop-child-b"
+        }
+      ],
+      "edges": [
+        {
+          "target": "tool",
+          "source": "llm",
+          "id": "llm-tool"
+        },
+        {
+          "target": "loop-child-b",
+          "source": "loop-child-a",
+          "id": "loop-children"
+        },
+        {
+          "target": "llm",
+          "source": "start",
+          "data": {
+            "sourceType": "start",
+            "targetType": "llm"
+          },
+          "id": "start-llm"
+        },
+        {
+          "target": "loop",
+          "source": "start",
+          "id": "start-loop"
+        }
+      ]
+    }
+  }
+}

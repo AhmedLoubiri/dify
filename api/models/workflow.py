@@ -80,7 +80,7 @@ from .enums import DraftVariableType, ExecutionOffLoadType, WorkflowRunTriggered
 # UploadFile and workflow execution models use TypeBase; importing the class object keeps
 # their relationship joins explicit.
 from .model import UploadFile
-from .types import EnumText, LongText, StringUUID
+from .types import BinaryData, EnumText, LongText, StringUUID
 from .utils.file_input_compat import (
     build_file_from_mapping_without_lookup,
     build_file_from_stored_mapping,
@@ -794,6 +794,53 @@ class WorkflowVersionCounter(TypeBase):
 
     app_id: Mapped[str] = mapped_column(StringUUID)
     last_version_number: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
+
+
+class WorkflowCrdtState(TypeBase):
+    """One full Loro checkpoint and its unapplied causal dependencies per workflow app."""
+
+    __tablename__ = "workflow_crdt_states"
+    __table_args__ = (
+        sa.PrimaryKeyConstraint("app_id", name="workflow_crdt_states_pkey"),
+        sa.Index("workflow_crdt_states_tenant_idx", "tenant_id"),
+    )
+
+    app_id: Mapped[str] = mapped_column(StringUUID)
+    tenant_id: Mapped[str] = mapped_column(StringUUID, nullable=False)
+    snapshot: Mapped[bytes] = mapped_column(BinaryData, nullable=False, repr=False)
+    version_vector: Mapped[bytes] = mapped_column(BinaryData, nullable=False, repr=False)
+    base_draft_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    pending_updates: Mapped[bytes | None] = mapped_column(BinaryData, default=None, repr=False)
+    schema_version: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=1, server_default=sa.text("1"))
+    epoch: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=1, server_default=sa.text("1"))
+    applied_seq: Mapped[int] = mapped_column(sa.BigInteger, nullable=False, default=0, server_default=sa.text("0"))
+    updated_by: Mapped[str | None] = mapped_column(StringUUID, default=None)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default_factory=naive_utc_now, server_default=func.current_timestamp()
+    )
+
+
+class WorkflowCrdtUpdate(TypeBase):
+    """One durable Loro update awaiting checkpointing in the epoch that accepted it."""
+
+    __tablename__ = "workflow_crdt_updates"
+    __table_args__ = (
+        sa.PrimaryKeyConstraint("seq", name="workflow_crdt_updates_pkey"),
+        sa.Index("workflow_crdt_updates_app_epoch_seq_idx", "app_id", "epoch", "seq"),
+        {"sqlite_autoincrement": True},
+    )
+
+    seq: Mapped[int] = mapped_column(
+        sa.BigInteger().with_variant(sa.Integer(), "sqlite"), autoincrement=True, init=False
+    )
+    app_id: Mapped[str] = mapped_column(StringUUID, nullable=False)
+    tenant_id: Mapped[str] = mapped_column(StringUUID, nullable=False)
+    epoch: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    update_bytes: Mapped[bytes] = mapped_column(BinaryData, nullable=False, repr=False)
+    user_id: Mapped[str] = mapped_column(StringUUID, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default_factory=naive_utc_now, server_default=func.current_timestamp()
+    )
 
 
 class WorkflowRunDict(TypedDict):
