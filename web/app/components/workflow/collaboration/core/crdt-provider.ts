@@ -9,6 +9,7 @@ import type {
   LocalCrdtWalEntry,
 } from './local-crdt-storage'
 import { decodeImportBlobMeta, LoroDoc, VersionVector } from 'loro-crdt'
+import { DraftSyncError } from './draft-sync-error'
 import { openWorkflowCrdtChannel } from './local-crdt-storage'
 
 const GRAPH_ACK_TIMEOUT = 10_000
@@ -139,10 +140,10 @@ export class CRDTProvider {
       else if (this.pendingUpdates.size) throw new Error('Workflow edits are missing dependencies.')
       else return
     }
-    throw new Error('Workflow collaboration is disconnected.')
+    throw new DraftSyncError('offline')
   }
 
-  pause(error = new Error('Workflow collaboration was interrupted.')): void {
+  pause(error: Error = new DraftSyncError('offline')): void {
     this.lastSentVersion = undefined
     this.pendingAck?.reject(error)
     this.pendingAck = undefined
@@ -312,11 +313,18 @@ export class CRDTProvider {
       .emit(
         'graph_event',
         { epoch, delta },
-        (timeout: Error | null, ack?: GraphAck, status?: number) => {
+        (transportError: Error | null, ack?: GraphAck, status?: number) => {
           if (this.pendingAck !== pending) return
 
           this.pendingAck = undefined
-          if (!timeout && ack && 'ok' in ack && ack.ok && ack.epoch === epoch && status === 200) {
+          if (
+            !transportError &&
+            ack &&
+            'ok' in ack &&
+            ack.ok &&
+            ack.epoch === epoch &&
+            status === 200
+          ) {
             this.lastSentVersion = version
             this.lastAckedSeq = ack.seq
             this.acknowledge(entries, epoch)
@@ -325,8 +333,11 @@ export class CRDTProvider {
             return
           }
 
-          const error =
-            timeout ?? new Error(ack && 'msg' in ack ? ack.msg : 'Workflow update failed.')
+          const error = transportError
+            ? new DraftSyncError(socket.connected ? 'timeout' : 'offline', {
+                cause: transportError,
+              })
+            : new Error(ack && 'msg' in ack ? ack.msg : 'Workflow update failed.')
           this.pause(error)
           reject(error)
           this.onSendFailure(status, error)

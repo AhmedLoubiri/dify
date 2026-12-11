@@ -120,9 +120,10 @@ const getWorkflowTracingCount = (workflowData: unknown) => {
   return Array.isArray(tracing) ? tracing.length : undefined
 }
 
-type DoSyncWorkflowDraft = ReturnType<typeof useNodesSyncDraft>['doSyncWorkflowDraft']
-
-const useWorkflowRunBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
+const useWorkflowRunBase = ({
+  doSyncWorkflowDraft,
+  syncWorkflowDraftForRun,
+}: ReturnType<typeof useNodesSyncDraft>) => {
   const store = useStoreApi()
   const collaborativeWorkflow = useCollaborativeWorkflow()
   const workflowStore = useWorkflowStore()
@@ -227,30 +228,17 @@ const useWorkflowRunBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
     }
   }, [appId, handleUpdateWorkflowCanvas, reactflow, workflowStore, featuresStore])
 
-  const handleRun = useCallback(
+  const runWorkflow = useCallback(
     async (
       params: WorkflowRunParams | null | undefined,
       callback?: WorkflowRunCallbacks,
       options?: HandleRunOptions,
     ) => {
-      if (collaborationManager.isDraftAccessBlocked(appId)) return
-      const serverDraft = collaborationManager.usesServerDraft(appId)
       const runMode = options?.mode ?? TriggerType.UserInput
       discardExternalWaitRun()
       externalCallbacksRef.current = callback ?? {}
       resumeAfterExternalWaitRef.current = undefined
       const resolvedParams: WorkflowRunParams = params ?? {}
-      const { getNodes } = store.getState()
-      const newNodes = produce(getNodes(), (draft: Node[]) => {
-        draft.forEach((node) => {
-          node.data.selected = false
-          node.data._runningStatus = undefined
-        })
-      })
-      collaborativeWorkflow.setNodes(newNodes, false)
-      const saved = await doSyncWorkflowDraft()
-      if (serverDraft && (!saved || collaborationManager.isDraftAccessBlocked(appId))) return
-
       const {
         onWorkflowStarted,
         onWorkflowFinished,
@@ -487,9 +475,6 @@ const useWorkflowRunBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
       streamEvents(request, finalCallbacks)
     },
     [
-      collaborativeWorkflow,
-      store,
-      doSyncWorkflowDraft,
       workflowStore,
       pathname,
       appDetail,
@@ -519,6 +504,34 @@ const useWorkflowRunBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
       handleWorkflowNodeHumanInputFormTimeout,
       discardExternalWaitRun,
     ],
+  )
+
+  const prepareWorkflowRun = useCallback(async () => {
+    if (collaborationManager.isDraftAccessBlocked(appId)) return
+
+    const { getNodes } = store.getState()
+    const newNodes = produce(getNodes(), (draft: Node[]) => {
+      draft.forEach((node) => {
+        node.data.selected = false
+        node.data._runningStatus = undefined
+      })
+    })
+    collaborativeWorkflow.setNodes(newNodes, false)
+
+    const ready = await syncWorkflowDraftForRun()
+    if (ready && !collaborationManager.isDraftAccessBlocked(appId)) return runWorkflow
+  }, [appId, store, collaborativeWorkflow, syncWorkflowDraftForRun, runWorkflow])
+
+  const handleRun = useCallback<typeof runWorkflow>(
+    async (params, callback, options) => {
+      const run = await prepareWorkflowRun()
+      if (!run) {
+        void callback?.onCompleted?.(true)
+        return
+      }
+      await run(params, callback, options)
+    },
+    [prepareWorkflowRun],
   )
 
   const { mutate: stopRun } = useMutation(
@@ -604,19 +617,16 @@ const useWorkflowRunBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
     handleBackupDraft,
     handleLoadBackupDraft,
     handleRun,
+    prepareWorkflowRun,
     handleStopRun,
     handleRestoreFromPublishedWorkflow,
   }
 }
 
 export const useWorkflowRunByCanEdit = (canEdit: boolean) => {
-  const { doSyncWorkflowDraft } = useNodesSyncDraftByCanEdit(canEdit)
-
-  return useWorkflowRunBase(doSyncWorkflowDraft)
+  return useWorkflowRunBase(useNodesSyncDraftByCanEdit(canEdit))
 }
 
 export const useWorkflowRun = () => {
-  const { doSyncWorkflowDraft } = useNodesSyncDraft()
-
-  return useWorkflowRunBase(doSyncWorkflowDraft)
+  return useWorkflowRunBase(useNodesSyncDraft())
 }

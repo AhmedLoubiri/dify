@@ -13,10 +13,12 @@ import { createFeaturesStore, FeaturesContext } from '@/app/components/base/feat
 import { createNode, createNodeTracing } from '@/app/components/workflow/__tests__/fixtures'
 import { createTestWorkflowStore } from '@/app/components/workflow/__tests__/workflow-test-env'
 import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
+import { DraftSyncError } from '@/app/components/workflow/collaboration/core/draft-sync-error'
 import { CUSTOM_NODE, WORKFLOW_DATA_UPDATE } from '@/app/components/workflow/constants'
 import { EditorResourceScope } from '@/app/components/workflow/editor-resource/provider'
 import { TriggerType } from '@/app/components/workflow/header/test-run-menu.types'
 import { HooksStoreContextProvider } from '@/app/components/workflow/hooks-store/provider'
+import { fullWorkflowAccessControl } from '@/app/components/workflow/hooks-store/store'
 import CustomNode from '@/app/components/workflow/nodes'
 import { WorkflowContext } from '@/app/components/workflow/store/workflow'
 import {
@@ -41,6 +43,7 @@ import { createAppDetailFixture } from '@/test/fixtures/app'
 import { createFileUploadConfigFixture } from '@/test/fixtures/file-upload-config'
 import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
 import { useWorkflowRun } from '../use-workflow-run'
+import { useWorkflowStartRun } from '../use-workflow-start-run'
 
 const api = vi.hoisted(() => ({
   runDetail:
@@ -162,7 +165,11 @@ const paused: WorkflowPausedResponse = {
 
 const nodeTypes = { [CUSTOM_NODE]: CustomNode }
 
-async function setup(collaborationEnabled = false) {
+async function setup({
+  collaborationEnabled = false,
+  canEdit = true,
+  canvasReadOnly = false,
+} = {}) {
   const node = createNode({
     id: 'node-1',
     width: 240,
@@ -192,6 +199,7 @@ async function setup(collaborationEnabled = false) {
       items: [],
     })
   const store = createTestWorkflowStore({
+    canvasReadOnly,
     isWorkflowDataLoaded: true,
     environmentVariables: [environment],
   })
@@ -207,7 +215,9 @@ async function setup(collaborationEnabled = false) {
             <FeaturesContext value={features}>
               <EventEmitterContextProvider>
                 <ReactFlowProvider>
-                  <HooksStoreContextProvider>
+                  <HooksStoreContextProvider
+                    accessControl={{ ...fullWorkflowAccessControl, canEdit }}
+                  >
                     <div id="workflow-container" style={{ width: 960, height: 540 }}>
                       <ReactFlow defaultNodes={[node]} defaultEdges={[]} nodeTypes={nodeTypes} />
                       {children}
@@ -227,7 +237,9 @@ async function setup(collaborationEnabled = false) {
         const flow = useReactFlow()
         const { eventEmitter } = useEventEmitterContextContext()
         eventEmitter?.useSubscription(canvasUpdate)
-        return { run: useWorkflowRun(), flow }
+        const run = useWorkflowRun()
+        const start = useWorkflowStartRun(run.prepareWorkflowRun)
+        return { run, start, flow }
       },
       { wrapper: Providers },
     ),
@@ -327,16 +339,13 @@ it.each([true, false])(
     const save = vi
       .spyOn(collaborationManager, 'waitForDraftWrites')
       .mockReturnValue(acknowledgements.promise)
-    const session = vi.spyOn(collaborationManager, 'usesServerDraft').mockReturnValue(true)
-    onTestFinished(() => {
-      save.mockRestore()
-      session.mockRestore()
-    })
+    onTestFinished(() => save.mockRestore())
 
-    const { result } = await setup(true)
+    const { result } = await setup({ collaborationEnabled: true })
+    const onCompleted = vi.fn()
     let run: Promise<void>
     act(() => {
-      run = result.current.run.handleRun({ inputs: {} })
+      run = result.current.run.handleRun({ inputs: {} }, { onCompleted })
     })
     expect(save).toHaveBeenCalledExactlyOnceWith('app-1')
     expect(api.run).not.toHaveBeenCalled()
@@ -347,8 +356,67 @@ it.each([true, false])(
     })
     expect(api.run).toHaveBeenCalledTimes(succeeded ? 1 : 0)
     expect(api.sync).not.toHaveBeenCalled()
+    expect(onCompleted.mock.calls).toEqual(succeeded ? [] : [[true]])
   },
 )
+
+it('completes a run attempt immediately when draft access is blocked', async () => {
+  const accessBlocked = vi.spyOn(collaborationManager, 'isDraftAccessBlocked').mockReturnValue(true)
+  onTestFinished(() => accessBlocked.mockRestore())
+  const { result } = await setup({ collaborationEnabled: true })
+  const onCompleted = vi.fn()
+
+  await act(async () => result.current.run.handleRun({ inputs: {} }, { onCompleted }))
+
+  expect(onCompleted).toHaveBeenCalledExactlyOnceWith(true)
+  expect(api.streamEvents).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('checks draft sync once per Test Run (saved: %s)', async (saved) => {
+  const save = vi.spyOn(collaborationManager, 'waitForDraftWrites')
+  if (saved) save.mockResolvedValue(undefined)
+  else save.mockRejectedValue(new DraftSyncError('offline'))
+  const toastError = vi.spyOn(toast, 'error')
+  onTestFinished(() => {
+    save.mockRestore()
+    toastError.mockRestore()
+  })
+  const { result, store } = await setup({ collaborationEnabled: true })
+
+  await act(async () => result.current.start.handleWorkflowStartRunInWorkflow())
+
+  expect(save).toHaveBeenCalledExactlyOnceWith('app-1')
+  expect(store.getState().showDebugAndPreviewPanel).toBe(saved)
+  expect(api.run).toHaveBeenCalledTimes(saved ? 1 : 0)
+  expect(toastError.mock.calls).toEqual(saved ? [] : [['workflow.collaboration.draftSyncOffline']])
+})
+
+it.each([true, false])(
+  'runs the saved draft for a user with run-only access (collaboration: %s)',
+  async (collaborationEnabled) => {
+    const save = vi.spyOn(collaborationManager, 'waitForDraftWrites')
+    onTestFinished(() => save.mockRestore())
+    const { result, store } = await setup({ collaborationEnabled, canEdit: false })
+
+    await act(async () => result.current.start.handleWorkflowStartRunInWorkflow())
+
+    expect(save).not.toHaveBeenCalled()
+    expect(api.sync).not.toHaveBeenCalled()
+    expect(api.run).toHaveBeenCalledOnce()
+    expect(store.getState().showDebugAndPreviewPanel).toBe(true)
+  },
+)
+
+it('keeps Test Run closed when an active collaborative draft cannot sync on a read-only canvas', async () => {
+  const session = vi.spyOn(collaborationManager, 'usesServerDraft').mockReturnValue(true)
+  onTestFinished(() => session.mockRestore())
+  const { result, store } = await setup({ collaborationEnabled: true, canvasReadOnly: true })
+
+  await act(async () => result.current.start.handleWorkflowStartRunInWorkflow())
+
+  expect(api.run).not.toHaveBeenCalled()
+  expect(store.getState().showDebugAndPreviewPanel).toBe(false)
+})
 
 it('marks the active node failed and reports the current trace in bounded analytics chunks', async () => {
   const { result, store } = await setup()

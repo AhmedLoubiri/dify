@@ -14,6 +14,8 @@ import { useTranslation } from 'react-i18next'
 import { useStoreApi } from 'reactflow'
 import { useFeaturesStore } from '@/app/components/base/features/hooks'
 import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
+import { DraftSyncError } from '@/app/components/workflow/collaboration/core/draft-sync-error'
+import { getDraftSyncErrorMessage } from '@/app/components/workflow/collaboration/draft-sync-error-message'
 import {
   editorCollaborationEnabledAtom,
   workflowAppIdentityAtom,
@@ -167,6 +169,14 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
       )
   }, [getPostParams, getNodesReadOnly, isCollaborationEnabled, workflowStore])
 
+  const reportSyncError = useCallback(
+    (error: unknown, callback?: SyncDraftCallback) => {
+      if (callback?.onError) callback.onError(error)
+      else reportRequestError(error, getDraftSyncErrorMessage(error, t))
+    },
+    [t],
+  )
+
   const performLocalSync = useCallback(
     async (
       baseParams: NonNullable<ReturnType<typeof getPostParams>>,
@@ -316,8 +326,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
       } catch (error) {
         if (serverDraft && error instanceof ORPCError)
           collaborationManager.handleDraftRequestFailure(baseParams.appId, error.status)
-        if (!callback?.onError) reportRequestError(error)
-        callback?.onError?.(error)
+        reportSyncError(error, callback)
         return null
       } finally {
         callback?.onSettled?.()
@@ -329,6 +338,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
       getPostParams,
       handleRefreshWorkflowDraft,
       isCollaborationEnabled,
+      reportSyncError,
       t,
       appId,
       collaborativeWorkflow,
@@ -370,8 +380,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
         } catch (error) {
           if (error instanceof ORPCError)
             collaborationManager.handleDraftRequestFailure(appId, error.status)
-          if (!callback?.onError) reportRequestError(error)
-          callback?.onError?.(error)
+          reportSyncError(error, callback)
           return null
         } finally {
           callback?.onSettled?.()
@@ -394,9 +403,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
       }
 
       if (serverDraft && (!emptyGraph || !collaborationManager.canApplyLocalGraphMutation())) {
-        const error = new Error('Workflow collaboration is not ready to clear the draft.')
-        if (!callback?.onError) reportRequestError(error)
-        callback?.onError?.(error)
+        reportSyncError(new DraftSyncError('clear-not-ready'), callback)
         callback?.onSettled?.()
         return null
       }
@@ -419,14 +426,24 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
       getNodesReadOnly,
       getPostParams,
       isCollaborationEnabled,
+      reportSyncError,
       store,
       workflowStore,
       appId,
     ],
   )
 
+  const syncWorkflowDraftForRun = useCallback(async () => {
+    if (getNodesReadOnly()) return !collaborationManager.usesServerDraft(appId)
+
+    const serverDraft = isCollaborationEnabled && !workflowStore.getState().localDraftFallbackActive
+    const saved = await doSyncWorkflowDraft()
+    return !serverDraft || saved !== null
+  }, [appId, doSyncWorkflowDraft, getNodesReadOnly, isCollaborationEnabled, workflowStore])
+
   return {
     doSyncWorkflowDraft,
+    syncWorkflowDraftForRun,
     syncWorkflowDraftWhenPageClose,
   }
 }

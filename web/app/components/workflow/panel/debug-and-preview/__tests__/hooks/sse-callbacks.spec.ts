@@ -301,6 +301,22 @@ describe('useChat – handleSend SSE callbacks', () => {
   })
 
   describe('onCompleted', () => {
+    it('allows a retry without refreshing run data when draft sync aborts the run', async () => {
+      const { result } = setupAndSend()
+      expect(result.current.isResponding).toBe(true)
+
+      await act(async () => capturedCallbacks.onCompleted(true))
+
+      expect(result.current.isResponding).toBe(false)
+      expect(fetchAllInspectVars).not.toHaveBeenCalled()
+      expect(fetchLastRun).not.toHaveBeenCalled()
+
+      act(() => {
+        result.current.handleSend({ query: 'retry' }, {})
+      })
+      expect(mockHandleRun).toHaveBeenCalledTimes(2)
+    })
+
     it('refreshes real inspector state and invalidates cached last-run data when not paused', async () => {
       const { lastRunKey, queryClient, result, store } = setupAndSend()
       expect(result.current.isResponding).toBe(true)

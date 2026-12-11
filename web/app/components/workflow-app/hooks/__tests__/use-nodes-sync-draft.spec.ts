@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { createFeaturesStore, FeaturesContext } from '@/app/components/base/features/store'
 import { createEdge, createNode } from '@/app/components/workflow/__tests__/fixtures'
 import { renderWorkflowCanvasHook } from '@/app/components/workflow/__tests__/workflow-test-env'
+import { DraftSyncError } from '@/app/components/workflow/collaboration/core/draft-sync-error'
 import { ChatVarType } from '@/app/components/workflow/panel/chat-variable-panel/type'
 import { BlockEnum } from '@/app/components/workflow/types'
 import { toast } from '@/app/notifications'
@@ -1413,6 +1414,34 @@ describe('useNodesSyncDraft', () => {
       })
 
       expect(toastError).toHaveBeenCalledExactlyOnceWith('requestErrors.generic.unknown')
+    })
+
+    it.each([
+      ['offline', 'workflow.collaboration.draftSyncOffline'],
+      ['timeout', 'workflow.collaboration.draftSyncTimeout'],
+    ] as const)('localizes the toast for a draft sync %s error', async (code, translation) => {
+      mockWaitForDraftWrites.mockRejectedValue(new DraftSyncError(code))
+      const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
+
+      await act(async () => {
+        await expect(result.current.doSyncWorkflowDraft()).resolves.toBeNull()
+      })
+
+      expect(toastError).toHaveBeenCalledExactlyOnceWith(translation)
+    })
+
+    it('localizes the error when collaboration is not ready to clear the draft', async () => {
+      mockCanApply.mockReturnValue(false)
+      const { result } = renderUseNodesSyncDraft({ nodes: [], isCollaborationEnabled: true })
+
+      await act(async () => {
+        await expect(result.current.doSyncWorkflowDraft()).resolves.toBeNull()
+      })
+
+      expect(toastError).toHaveBeenCalledExactlyOnceWith(
+        'workflow.collaboration.draftClearNotReady',
+      )
+      expect(mockSyncWorkflowDraft).not.toHaveBeenCalled()
     })
   })
 })

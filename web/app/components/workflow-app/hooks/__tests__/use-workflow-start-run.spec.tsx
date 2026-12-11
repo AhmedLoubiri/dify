@@ -14,10 +14,10 @@ import { TriggerType } from '@/app/components/workflow/header/test-run-menu.type
 import { BlockEnum, WorkflowRunningStatus } from '@/app/components/workflow/types'
 import { useWorkflowStartRun } from '../use-workflow-start-run'
 
-// Draft persistence and the run stream are owned by their own hooks and suites.
+// boundary: Run preparation and the run stream are covered by useWorkflowRun tests.
 const mockHandleRun = vi.fn()
-const mockDoSyncWorkflowDraft = vi.fn()
-const useStartRun = () => useWorkflowStartRun(mockHandleRun, mockDoSyncWorkflowDraft)
+const mockPrepareWorkflowRun = vi.fn()
+const useStartRun = () => useWorkflowStartRun(mockPrepareWorkflowRun)
 
 let workflowStoreState: Partial<Shape>
 let canvasNodes: Node[]
@@ -55,7 +55,7 @@ describe('useWorkflowStartRun', () => {
     workflowStoreState = createWorkflowStoreState()
     canvasNodes = toNodes([{ id: 'inset-s-1', data: { type: BlockEnum.Start, variables: [] } }])
     features = { file: { image: { enabled: false } } }
-    mockDoSyncWorkflowDraft.mockResolvedValue(undefined)
+    mockPrepareWorkflowRun.mockResolvedValue(mockHandleRun)
   })
 
   it('should run the workflow immediately when there are no start variables and no image upload input', async () => {
@@ -69,7 +69,7 @@ describe('useWorkflowStartRun', () => {
 
     expect(workflowStore.getState().showEnvPanel).toEqual(false)
     expect(workflowStore.getState().showGlobalVariablePanel).toEqual(false)
-    expect(mockDoSyncWorkflowDraft).toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).toHaveBeenCalled()
     expect(mockHandleRun).toHaveBeenCalledWith({ inputs: {}, files: [] })
     expect(workflowStore.getState().showDebugAndPreviewPanel).toEqual(true)
     expect(workflowStore.getState().showInputsPanel).toEqual(false)
@@ -86,7 +86,7 @@ describe('useWorkflowStartRun', () => {
       await result.current.handleWorkflowStartRunInWorkflow()
     })
 
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
     expect(workflowStore.getState().showDebugAndPreviewPanel).toBe(false)
     expect(workflowStore.getState().showInputsPanel).toBe(false)
@@ -106,7 +106,7 @@ describe('useWorkflowStartRun', () => {
 
     await act(async () => result.current.handleWorkflowStartRunInWorkflow())
 
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
     expect(workflowStore.getState().showDebugAndPreviewPanel).toBe(true)
     expect(workflowStore.getState().showInputsPanel).toBe(true)
@@ -125,7 +125,7 @@ describe('useWorkflowStartRun', () => {
       await result.current.handleWorkflowStartRunInWorkflow()
     })
 
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
     expect(workflowStore.getState().showDebugAndPreviewPanel).toEqual(true)
     expect(workflowStore.getState().showInputsPanel).toEqual(true)
@@ -142,7 +142,7 @@ describe('useWorkflowStartRun', () => {
       await result.current.handleWorkflowStartRunInWorkflow()
     })
 
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
     expect(workflowStore.getState().showDebugAndPreviewPanel).toEqual(true)
     expect(workflowStore.getState().showInputsPanel).toEqual(true)
@@ -162,7 +162,7 @@ describe('useWorkflowStartRun', () => {
     })
 
     expect(workflowStore.getState().showDebugAndPreviewPanel).toBe(false)
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
   })
 
@@ -180,7 +180,7 @@ describe('useWorkflowStartRun', () => {
     })
 
     expect(workflowStore.getState().showEnvPanel).toBe(true)
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
   })
 
@@ -201,7 +201,7 @@ describe('useWorkflowStartRun', () => {
     expect(workflowStore.getState().listeningTriggerNodeId).toEqual('schedule-1')
     expect(workflowStore.getState().listeningTriggerNodeIds).toEqual(['schedule-1'])
     expect(workflowStore.getState().listeningTriggerIsAll).toEqual(false)
-    expect(mockDoSyncWorkflowDraft).toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).toHaveBeenCalled()
     expect(mockHandleRun).toHaveBeenCalledWith({}, undefined, {
       mode: TriggerType.Schedule,
       scheduleNodeId: 'schedule-1',
@@ -225,7 +225,7 @@ describe('useWorkflowStartRun', () => {
     })
 
     expect(workflowStore.getState().showDebugAndPreviewPanel).toBe(false)
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
   })
 
@@ -254,7 +254,7 @@ describe('useWorkflowStartRun', () => {
       await invoke(result.current)
     })
 
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
   })
 
@@ -286,7 +286,7 @@ describe('useWorkflowStartRun', () => {
       await invoke(result.current)
     })
 
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
 
     consoleWarnSpy.mockRestore()
@@ -332,7 +332,7 @@ describe('useWorkflowStartRun', () => {
       expect(workflowStore.getState().listeningTriggerNodeId).toEqual(nodeId)
       expect(workflowStore.getState().listeningTriggerNodeIds).toEqual([nodeId])
       expect(workflowStore.getState().listeningTriggerIsAll).toEqual(false)
-      expect(mockDoSyncWorkflowDraft).toHaveBeenCalled()
+      expect(mockPrepareWorkflowRun).toHaveBeenCalled()
       expect(mockHandleRun).toHaveBeenCalledWith(expectedParams, undefined, expectedOptions)
     },
   )
@@ -353,7 +353,7 @@ describe('useWorkflowStartRun', () => {
     expect(workflowStore.getState().listeningTriggerNodeIds).toEqual(['trigger-1', 'trigger-2'])
     expect(workflowStore.getState().listeningTriggerNodeId).toEqual(null)
     expect(workflowStore.getState().showDebugAndPreviewPanel).toEqual(true)
-    expect(mockDoSyncWorkflowDraft).toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).toHaveBeenCalled()
     expect(mockHandleRun).toHaveBeenCalledWith(
       { node_ids: ['trigger-1', 'trigger-2'] },
       undefined,
@@ -374,9 +374,70 @@ describe('useWorkflowStartRun', () => {
     })
 
     expect(workflowStore.getState().listeningTriggerIsAll).toBe(false)
-    expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
+    expect(mockPrepareWorkflowRun).not.toHaveBeenCalled()
     expect(mockHandleRun).not.toHaveBeenCalled()
   })
+
+  it.each([
+    {
+      title: 'Test Run without inputs',
+      nodeType: BlockEnum.Start,
+      ids: ['node-1'],
+      invoke: (hook: ReturnType<typeof useWorkflowStartRun>) =>
+        hook.handleWorkflowStartRunInWorkflow(),
+    },
+    {
+      title: 'schedule debug',
+      nodeType: BlockEnum.TriggerSchedule,
+      ids: ['node-1'],
+      invoke: (hook: ReturnType<typeof useWorkflowStartRun>) =>
+        hook.handleWorkflowTriggerScheduleRunInWorkflow('node-1'),
+    },
+    {
+      title: 'webhook debug',
+      nodeType: BlockEnum.TriggerWebhook,
+      ids: ['node-1'],
+      invoke: (hook: ReturnType<typeof useWorkflowStartRun>) =>
+        hook.handleWorkflowTriggerWebhookRunInWorkflow({ nodeId: 'node-1' }),
+    },
+    {
+      title: 'plugin debug',
+      nodeType: BlockEnum.TriggerPlugin,
+      ids: ['node-1'],
+      invoke: (hook: ReturnType<typeof useWorkflowStartRun>) =>
+        hook.handleWorkflowTriggerPluginRunInWorkflow('node-1'),
+    },
+    {
+      title: 'Run all triggers',
+      nodeType: BlockEnum.TriggerWebhook,
+      ids: ['node-1', 'node-2'],
+      invoke: (hook: ReturnType<typeof useWorkflowStartRun>) =>
+        hook.handleWorkflowRunAllTriggersInWorkflow(['node-1', 'node-2']),
+    },
+  ])(
+    'keeps preview closed and listeners idle when $title cannot sync',
+    async ({ nodeType, ids, invoke }) => {
+      canvasNodes = toNodes(ids.map((id) => ({ id, data: { type: nodeType } })))
+      mockPrepareWorkflowRun.mockResolvedValueOnce(undefined)
+      const { result } = renderHook(useStartRun, {
+        resource: { kind: 'app', appId: 'app-1', mode: 'workflow', collaborationEnabled: true },
+      })
+
+      await act(async () => invoke(result.current))
+
+      expect(mockPrepareWorkflowRun).toHaveBeenCalledOnce()
+      expect(mockHandleRun).not.toHaveBeenCalled()
+      expect(workflowStore.getState()).toMatchObject({
+        showDebugAndPreviewPanel: false,
+        showInputsPanel: false,
+        isListening: false,
+        listeningTriggerType: null,
+        listeningTriggerNodeId: null,
+        listeningTriggerNodeIds: [],
+        listeningTriggerIsAll: false,
+      })
+    },
+  )
 
   it('should route handleStartWorkflowRun to the chatflow path when chat mode is enabled', async () => {
     const { result } = renderHook(useStartRun, {

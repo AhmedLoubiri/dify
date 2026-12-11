@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next'
 import { ModelFeatureEnum } from '@/app/components/header/account-setting/model-provider-page/declarations'
 import { useTextGenerationCurrentProviderAndModelAndModelList } from '@/app/components/header/account-setting/model-provider-page/hooks'
 import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
+import { getDraftSyncErrorMessage } from '@/app/components/workflow/collaboration/draft-sync-error-message'
 import { editorResourceAtom } from '@/app/components/workflow/editor-resource/state'
 import { isLLMEnvironmentVariableValue } from '@/app/components/workflow/llm-environment-variable'
 import RemoveEffectVarConfirm from '@/app/components/workflow/nodes/_base/components/remove-effect-var-confirm'
@@ -417,7 +418,7 @@ const useEnvPanelActions = ({
 }
 
 const EnvPanel = () => {
-  const { t } = useTranslation(['common', 'workflow'])
+  const { t } = useTranslation(['workflow', 'common'])
   const collaborativeWorkflow = useCollaborativeWorkflow()
   const workflowStore = useWorkflowStore()
   const setShowEnvPanel = useStore((s) => s.setShowEnvPanel)
@@ -647,7 +648,11 @@ const EnvPanel = () => {
           const recovered = await reconcileAmbiguousPersistenceFailure(patch)
           if (!recovered) {
             rollbackAffectedNodes?.()
-            toast.error(getErrorMessage(error) ?? t(($) => $.error, { ns: 'common' }))
+            toast.error(
+              getDraftSyncErrorMessage(error, t) ??
+                getErrorMessage(error) ??
+                t(($) => $.error, { ns: 'common' }),
+            )
           }
           if (recovered) emitVarsAndFeaturesUpdate()
           if (recovered && committedEnv.value_type === 'secret') removeEnvSecret(committedEnv.id)
@@ -777,7 +782,11 @@ const EnvPanel = () => {
           if (!recovered) {
             rollbackRenamedAffectedNodes?.()
             rollbackReconciledLLMNodes?.()
-            toast.error(getErrorMessage(error) ?? t(($) => $.error, { ns: 'common' }))
+            toast.error(
+              getDraftSyncErrorMessage(error, t) ??
+                getErrorMessage(error) ??
+                t(($) => $.error, { ns: 'common' }),
+            )
           }
           if (recovered) emitVarsAndFeaturesUpdate()
           if (recovered && shouldSaveSecret) saveSecretValue(newEnv)

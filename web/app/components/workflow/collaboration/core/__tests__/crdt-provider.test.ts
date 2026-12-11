@@ -86,7 +86,7 @@ it('resends interrupted edits from the server cursor on reconnect', async () => 
   edit('first')
   const pending = provider.waitForPendingAcks()
   provider.pause()
-  await expect(pending).rejects.toThrow('interrupted')
+  await expect(pending).rejects.toMatchObject({ code: 'offline' })
 
   provider.resetCursor(4, server.oplogVersion().encode())
   expect(emit).toHaveBeenCalledTimes(2)

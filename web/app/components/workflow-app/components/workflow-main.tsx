@@ -303,6 +303,7 @@ const WorkflowMain = ({
     handleLoadBackupDraft,
     handleRestoreFromPublishedWorkflow,
     handleRun,
+    prepareWorkflowRun,
     handleStopRun,
   } = useWorkflowRunByCanEdit(appACLCapabilities.canEdit)
 
@@ -387,7 +388,7 @@ const WorkflowMain = ({
     handleWorkflowTriggerWebhookRunInWorkflow,
     handleWorkflowTriggerPluginRunInWorkflow,
     handleWorkflowRunAllTriggersInWorkflow,
-  } = useWorkflowStartRun(handleRun, doSyncWorkflowDraft)
+  } = useWorkflowStartRun(prepareWorkflowRun)
   const availableNodesMetaData = useWorkflowNodeCatalog()
   const { exportCheck, handleExportDSL, isExporting } = useDSLByCanEdit(appACLCapabilities.canEdit)
 

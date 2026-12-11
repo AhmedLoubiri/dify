@@ -403,6 +403,7 @@ export const useChat = (
       }
 
       let hasSetResponseId = false
+      let hasRunRequest = false
       let completedExternalRun: { id: string; expectsAnswer: boolean } | undefined
 
       const onNodeStarted: NonNullable<StreamCallbacks['onNodeStarted']> = ({ data }) => {
@@ -428,6 +429,7 @@ export const useChat = (
 
       handleRun(bodyParams, {
         getAbortController: (abortController) => {
+          hasRunRequest = true
           workflowEventsAbortControllerRef.current = abortController
         },
         onData: (
@@ -500,8 +502,10 @@ export const useChat = (
           const { workflowRunningData } = workflowStore.getState()
           handleResponding(false)
           if (workflowRunningData?.result.status !== WorkflowRunningStatus.Paused) {
-            fetchInspectVars({})
-            invalidAllLastRun()
+            if (!hasError || hasRunRequest) {
+              fetchInspectVars({})
+              invalidAllLastRun()
+            }
 
             if (hasError) {
               if (errorMessage) {

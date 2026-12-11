@@ -62,7 +62,7 @@ it('reconnects with its imported version and applies server deltas without clear
   })
   oldJoin(null, { msg: 'unauthorized' }, 401)
   expect(manager.canApplyLocalGraphMutation()).toBe(true)
-  await expect(manager.waitForPendingAcks()).rejects.toThrow('offline')
+  await expect(manager.waitForPendingAcks()).rejects.toMatchObject({ code: 'offline' })
 
   server.getMap('edges').set('edge', createEdge('edge', original.id, original.id))
   const delta = server.export({ mode: 'update', from: version })
@@ -76,6 +76,17 @@ it('reconnects with its imported version and applies server deltas without clear
   expect(state.getEdges()).toHaveLength(1)
   expect(manager.undo()).toBe(true)
   expect(state.getNodes()).toMatchObject([original])
+})
+
+it('classifies a graph acknowledgement timeout so draft consumers can report it', async () => {
+  const { manager, ackCallback } = await createSession({ autoAck: false })
+  manager.setNodes([], [createNode('pending')])
+  const barrier = manager.waitForDraftWrites('app-1')
+
+  const timeout = new Error('operation has timed out')
+  ackCallback('graph_event')(timeout)
+
+  await expect(barrier).rejects.toMatchObject({ code: 'timeout', cause: timeout })
 })
 
 it('rejoins after a 409 and keeps unsent edits until the epoch conflict is resolved', async () => {

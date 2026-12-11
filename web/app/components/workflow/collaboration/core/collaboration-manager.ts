@@ -31,6 +31,7 @@ import { hydratePendingExternalAgentBindings } from '@/features/agent-v2/workflo
 import { isAgentV2NodeData } from '../../nodes/agent-v2/types'
 import { BlockEnum } from '../../types'
 import { selectCanvasSyncMode } from './canvas-sync-mode'
+import { DraftSyncError } from './draft-sync-error'
 import { EventEmitter } from './event-emitter'
 import {
   projectValidGraph,
@@ -1025,14 +1026,9 @@ export class CollaborationManager {
   async waitForPendingAcks(appId = this.currentAppId): Promise<void> {
     const provider = this.provider
     if (!provider || this.currentAppId !== appId || !this.isConnected())
-      throw new Error(
-        this.isOffline()
-          ? 'Workflow collaboration is offline or resynchronizing.'
-          : 'Workflow collaboration is not ready.',
-      )
+      throw new DraftSyncError('offline')
     await provider.waitForPendingAcks()
-    if (this.provider !== provider || !this.isConnected())
-      throw new Error('Workflow collaboration changed while saving.')
+    if (this.provider !== provider || !this.isConnected()) throw new DraftSyncError('offline')
   }
 
   async waitForDraftWrites(appId: string): Promise<void> {
@@ -1041,7 +1037,7 @@ export class CollaborationManager {
     do {
       if (this.pendingDraftResourceSaves.size > 0 && this.currentAppId === appId)
         await Promise.all(this.pendingDraftResourceSaves)
-      if (this.doc !== doc) throw new Error('Workflow collaboration changed while saving.')
+      if (this.doc !== doc) throw new DraftSyncError('offline')
       await this.waitForPendingAcks(appId)
     } while (this.pendingDraftResourceSaves.size > 0)
   }
