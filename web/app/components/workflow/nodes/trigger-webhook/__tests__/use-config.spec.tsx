@@ -3,7 +3,7 @@ import { act } from '@testing-library/react'
 import { BlockEnum, VarType } from '@/app/components/workflow/types'
 import { toast } from '@/app/notifications'
 import { createEdge, createNode } from '../../../__tests__/fixtures'
-import { renderNodeConfig } from '../../__tests__/render-node-config'
+import { renderCollaborativeNodeConfig, renderNodeConfig } from '../../__tests__/render-node-config'
 import { useConfig } from '../use-config'
 
 const mockRequest = vi.hoisted(() => vi.fn())
@@ -101,12 +101,12 @@ describe('webhook/use-config', () => {
     expect(toast.error).toHaveBeenCalledTimes(1)
     expect(result.current.flow.getNode('node')?.data.variables).toEqual(saved.variables)
   })
-  it('persists generated URLs and skips the next request', async () => {
+  it('persists generated URLs in the shared draft without creating undo history', async () => {
     mockRequest.mockResolvedValue({
       webhook_url: 'https://example.com/hook',
       webhook_debug_url: 'https://example.com/debug',
     })
-    const { result } = renderNodeConfig(useConfig, createPayload())
+    const { result, manager } = await renderCollaborativeNodeConfig(useConfig, createPayload())
     await act(() => result.current.config.generateWebhookUrl())
     expect(mockRequest).toHaveBeenCalledWith(
       ['apps', 'byAppId', 'workflows', 'triggers', 'webhook', 'get'],
@@ -117,6 +117,11 @@ describe('webhook/use-config', () => {
       webhook_url: 'https://example.com/hook',
       webhook_debug_url: 'https://example.com/debug',
     })
+    expect(manager.getNodes()[0]?.data).toMatchObject({
+      webhook_url: 'https://example.com/hook',
+      webhook_debug_url: 'https://example.com/debug',
+    })
+    expect(manager.canUndo()).toBe(false)
     await act(() => result.current.config.generateWebhookUrl())
     expect(mockRequest).toHaveBeenCalledTimes(1)
   })

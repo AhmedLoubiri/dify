@@ -145,6 +145,43 @@ it('shares a WAL delta with an offline sibling tab and deduplicates repeated del
   }
 })
 
+it('keeps same-user tabs’ undo history isolated while sharing edits and undo over the WAL', async () => {
+  const server = createServerDoc([start])
+  const a = await createStoredSession({ server })
+  await awaitJoined(a.manager)
+  const b = await createStoredSession({
+    server,
+    manager: new CollaborationManager(new LocalCrdtStorage()),
+    joined: false,
+    preserveEmits: true,
+  })
+  b.join({ resetRequired: false, epoch: 1, seq: 0, serverVersion: server.oplogVersion().encode() })
+  await awaitJoined(b.manager)
+  a.receive('disconnect', 'transport close')
+  b.receive('disconnect', 'transport close')
+
+  const titleEdit = createNode(start.id, 'Edited by tab A')
+  a.manager.setNodes([start], [titleEdit])
+  await vi.waitFor(() => expect(b.state.getNodes()).toMatchObject([titleEdit]))
+  expect(b.manager.canUndo()).toBe(false)
+
+  const descriptionEdit = { ...titleEdit, data: { ...titleEdit.data, desc: 'Edited by tab B' } }
+  b.manager.setNodes([titleEdit], [descriptionEdit])
+  await vi.waitFor(() => expect(a.state.getNodes()).toMatchObject([descriptionEdit]))
+  expect(b.manager.undo()).toBe(true)
+  expect(b.state.getNodes()).toMatchObject([titleEdit])
+  expect(b.manager.canUndo()).toBe(false)
+  await vi.waitFor(() => expect(a.state.getNodes()).toMatchObject([titleEdit]))
+
+  expect(b.manager.redo()).toBe(true)
+  await vi.waitFor(() => expect(a.state.getNodes()).toMatchObject([descriptionEdit]))
+  expect(a.manager.undo()).toBe(true)
+  const onlyDescription = { ...start, data: { ...start.data, desc: descriptionEdit.data.desc } }
+  expect(a.state.getNodes()).toMatchObject([onlyDescription])
+  expect(a.manager.canUndo()).toBe(false)
+  await vi.waitFor(() => expect(b.state.getNodes()).toMatchObject([onlyDescription]))
+})
+
 it('keeps Loro Undo available offline and merges local and remote edits on reconnect', async () => {
   const { manager, state, server, receive, emit, join } = await createStoredSession()
   await awaitJoined(manager)

@@ -9,6 +9,7 @@ import { useNodeDataUpdate } from '@/app/components/workflow/hooks/use-node-data
 import { useNodesSyncDraft } from '@/app/components/workflow/hooks/use-nodes-sync-draft'
 import { useNodesReadOnly, useWorkflow } from '@/app/components/workflow/hooks/use-workflow'
 import {
+  useRunInUndoGroup,
   useWorkflowHistory,
   WorkflowHistoryEvent,
 } from '@/app/components/workflow/hooks/use-workflow-history'
@@ -25,7 +26,8 @@ export function AgentOutputRoutes({ id, data }: NodeProps<AgentV2NodeType>) {
   const { removeBranchEdges } = useEdgesInteractions()
   const { handleNodeDataUpdate } = useNodeDataUpdate()
   const { handleSyncWorkflowDraft } = useNodesSyncDraft()
-  const { saveStateToHistory, startUndoGroup } = useWorkflowHistory()
+  const { saveStateToHistory } = useWorkflowHistory()
+  const runInUndoGroup = useRunInUndoGroup()
   const { removeUsedVarInNodes } = useWorkflow()
   const routes = data.agent_output_routes
   const list = (routes?.routes ?? []).map((route) => ({ ...route, name: route.name ?? '' }))
@@ -38,8 +40,7 @@ export function AgentOutputRoutes({ id, data }: NodeProps<AgentV2NodeType>) {
     const nextRoutes = next.routes?.map(({ id, name, label }) => ({ id, name, label }))
     const currentHandles = routes?.enabled ? list.map((route) => route.id) : ['source']
     const nextHandles = next.enabled ? (nextRoutes ?? []).map((route) => route.id) : ['source']
-    const endUndoGroup = startUndoGroup()
-    try {
+    runInUndoGroup(() => {
       // Downstream references must be removed before their connecting edges disappear.
       if (routes?.enabled && !next.enabled) removeUsedVarInNodes([id, 'switch'])
       handleNodeDataUpdate({
@@ -58,9 +59,7 @@ export function AgentOutputRoutes({ id, data }: NodeProps<AgentV2NodeType>) {
         id,
         currentHandles.filter((handle) => !nextHandles.includes(handle)),
       )
-    } finally {
-      endUndoGroup?.()
-    }
+    })
     handleSyncWorkflowDraft()
     saveStateToHistory(WorkflowHistoryEvent.NodeChange)
   }

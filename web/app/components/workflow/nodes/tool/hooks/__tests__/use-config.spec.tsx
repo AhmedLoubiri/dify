@@ -3,7 +3,10 @@ import { act, waitFor } from '@testing-library/react'
 import { CollectionType } from '@/app/components/tools/types'
 import { VarKindType } from '@/app/components/workflow/nodes/_base/types'
 import { BlockEnum } from '@/app/components/workflow/types'
-import { renderNodeConfig } from '../../../__tests__/render-node-config'
+import {
+  renderCollaborativeNodeConfig,
+  renderNodeConfig,
+} from '../../../__tests__/render-node-config'
 import useConfig from '../use-config'
 
 const mockUseCurrentToolCollection = vi.hoisted(() => vi.fn())
@@ -83,13 +86,18 @@ describe('tool default configuration', () => {
   })
 
   it('persists defaults to the graph and preserves subsequent user edits', async () => {
-    const { result } = renderNodeConfig(useConfig, createNodeData())
+    const { result, manager } = await renderCollaborativeNodeConfig(useConfig, createNodeData())
     await waitFor(() =>
       expect(result.current.flow.getNode('node')?.data).toMatchObject({
         tool_parameters: { query: createToolVarInput('default query') },
         tool_configurations: { api_key: createToolVarInput('default secret') },
       }),
     )
+    expect(manager.getNodes()[0]?.data).toMatchObject({
+      tool_parameters: { query: createToolVarInput('default query') },
+      tool_configurations: { api_key: createToolVarInput('default secret') },
+    })
+    expect(manager.canUndo()).toBe(false)
     act(() => result.current.config.setInputVar({ query: createToolVarInput('Edited query') }))
     expect(result.current.flow.getNode('node')?.data).toMatchObject({
       tool_parameters: { query: createToolVarInput('Edited query') },

@@ -85,6 +85,7 @@ type ReactFlowStore = {
 export type GraphMutationOptions = {
   source?: string
   origin?: string
+  undoGroupKey?: string
 }
 
 type UndoRedoState = { canUndo: boolean; canRedo: boolean }
@@ -127,6 +128,7 @@ type AgentProjection = {
 }
 
 const JOIN_TIMEOUT = 10_000
+const UNDO_BURST_IDLE_MS = 400
 const graphNodes = (nodes: Node[]) =>
   nodes.filter(({ data }) => data.type !== BlockEnum.StartPlaceholder)
 const isAgentNode = ({ data }: Node) =>
@@ -152,6 +154,7 @@ export class CollaborationManager {
   private historyEvents = new EventEmitter()
   private historyState: HistoryState = { appId: null, canUndo: false, canRedo: false }
   private undoGroup: (() => void) | undefined
+  private burstUndoGroup: { key: string; timer: ReturnType<typeof setTimeout> } | undefined
   private pendingSelectionAfterHistory: string | null = null
   private provider: CRDTProvider | null = null
   private nodesMap: LoroMap<Record<string, Value>> | null = null
@@ -190,7 +193,7 @@ export class CollaborationManager {
   private pendingGraphUpdates: GraphUpdate[] = []
   private bootstrap: DraftBootstrap | undefined
   private agentProjection = new Map<string, AgentProjection>()
-  private pendingEnvironmentSaves = new Set<Promise<void>>()
+  private pendingDraftResourceSaves = new Set<Promise<void>>()
   private docKey: string | undefined
   private unwatchLocalDoc: (() => void) | undefined
   private localPersistenceUnavailable = false
@@ -358,7 +361,7 @@ export class CollaborationManager {
         void this.storage.deleteLocalDoc(this.docKey, status).catch(this.markPersistenceUnavailable)
       this.bootstrap = undefined
       this.agentProjection.clear()
-      this.pendingEnvironmentSaves.clear()
+      this.pendingDraftResourceSaves.clear()
       const state = this.reactFlowStore?.getState()
       state?.setNodes([])
       state?.setEdges([])
@@ -642,6 +645,10 @@ export class CollaborationManager {
     if (!this.doc || !this.canWriteGraph()) return
 
     const origin = typeof options === 'string' ? 'user' : (options.origin ?? 'user')
+    this.prepareBurstUndoGroup(
+      typeof options === 'string' ? undefined : options.undoGroupKey,
+      origin,
+    )
     this.syncNodes(graphNodes(oldNodes), graphNodes(newNodes))
     this.doc.commit({ origin })
     this.emitUndoRedoStateChange()
@@ -650,10 +657,11 @@ export class CollaborationManager {
   setEdges = (
     oldEdges: Edge[],
     newEdges: Edge[],
-    { origin = 'user' }: GraphMutationOptions = {},
+    { origin = 'user', undoGroupKey }: GraphMutationOptions = {},
   ): void => {
     if (!this.doc || !this.canWriteGraph()) return
 
+    this.prepareBurstUndoGroup(undoGroupKey, origin)
     this.syncEdges(oldEdges, newEdges)
     this.doc.commit({ origin })
     this.emitUndoRedoStateChange()
@@ -666,6 +674,7 @@ export class CollaborationManager {
   ): void => {
     if (!this.doc || !this.canWriteGraph()) return
 
+    if (this.burstUndoGroup) this.endUndoGroup()
     const state = this.reactFlowStore?.getState()
     const current = state
       ? { nodes: state.getNodes(), edges: state.getEdges() }
@@ -941,7 +950,7 @@ export class CollaborationManager {
     this.lastSavedSeq = -1
     this.bootstrap = undefined
     this.agentProjection.clear()
-    this.pendingEnvironmentSaves.clear()
+    this.pendingDraftResourceSaves.clear()
     this.localDraftFallbackActive = false
     this.hasJoinedRoom = false
     this.joinFailure = null
@@ -1007,9 +1016,9 @@ export class CollaborationManager {
     return this.currentAppId === appId && isAccessFailure(this.joinFailure)
   }
 
-  trackEnvironmentSave(operation: Promise<void>): void {
-    this.pendingEnvironmentSaves.add(operation)
-    const settled = () => this.pendingEnvironmentSaves.delete(operation)
+  trackDraftResourceSave(operation: Promise<void>): void {
+    this.pendingDraftResourceSaves.add(operation)
+    const settled = () => this.pendingDraftResourceSaves.delete(operation)
     void operation.then(settled, settled)
   }
 
@@ -1030,11 +1039,11 @@ export class CollaborationManager {
     if (!this.isConnected()) return this.waitForPendingAcks(appId)
     const doc = this.doc
     do {
-      if (this.pendingEnvironmentSaves.size > 0 && this.currentAppId === appId)
-        await Promise.all(this.pendingEnvironmentSaves)
+      if (this.pendingDraftResourceSaves.size > 0 && this.currentAppId === appId)
+        await Promise.all(this.pendingDraftResourceSaves)
       if (this.doc !== doc) throw new Error('Workflow collaboration changed while saving.')
       await this.waitForPendingAcks(appId)
-    } while (this.pendingEnvironmentSaves.size > 0)
+    } while (this.pendingDraftResourceSaves.size > 0)
   }
 
   async getOnlineUserAvatars(appId: string): Promise<Record<string, string>> {
@@ -1292,10 +1301,10 @@ export class CollaborationManager {
     if (this.isUndoRedoInProgress) return false
 
     try {
+      this.endUndoGroup()
       const manager = this.undoManager
       if (!manager || !this.canWriteGraph()) return false
 
-      this.endUndoGroup()
       this.isUndoRedoInProgress = true
       const canApply = action === 'undo' ? () => manager.canUndo() : () => manager.canRedo()
       while (canApply()) {
@@ -1330,6 +1339,7 @@ export class CollaborationManager {
   }
 
   startUndoGroup(): (() => void) | undefined {
+    if (this.burstUndoGroup) this.endUndoGroup()
     if (!this.undoManager || this.undoGroup || !this.canWriteGraph()) return
 
     this.undoManager.groupStart()
@@ -1343,8 +1353,25 @@ export class CollaborationManager {
   endUndoGroup(): void {
     if (!this.undoGroup) return
 
+    clearTimeout(this.burstUndoGroup?.timer)
+    this.burstUndoGroup = undefined
     this.undoGroup = undefined
     this.undoManager?.groupEnd()
+  }
+
+  private prepareBurstUndoGroup(key: string | undefined, origin: string): void {
+    // Loro splits an open group on excluded commits. End the burst before those writes.
+    const userKey = origin.startsWith('sys:') ? undefined : key
+    if (this.burstUndoGroup && this.burstUndoGroup.key !== userKey) this.endUndoGroup()
+    if (userKey === undefined) return
+    if (this.undoGroup && !this.burstUndoGroup) return
+    if (!this.undoGroup && !this.startUndoGroup()) return
+
+    clearTimeout(this.burstUndoGroup?.timer)
+    this.burstUndoGroup = {
+      key: userKey,
+      timer: setTimeout(() => this.endUndoGroup(), UNDO_BURST_IDLE_MS),
+    }
   }
 
   private syncNodes(oldNodes: Node[], newNodes: Node[]): void {
@@ -1394,10 +1421,12 @@ export class CollaborationManager {
     const appId = this.currentAppId
     const generation = this.crdtGeneration
     this.doc?.subscribe(({ by }) => {
+      if (by !== 'import' || this.currentAppId !== appId || generation !== this.crdtGeneration)
+        return
+
+      // Loro can end the group during an import. The next local edit starts a new burst.
+      if (this.burstUndoGroup) this.endUndoGroup()
       if (
-        by !== 'import' ||
-        this.currentAppId !== appId ||
-        generation !== this.crdtGeneration ||
         !this.hasCanonicalDoc ||
         !this.hasJoinedRoom ||
         this.joinFailure ||

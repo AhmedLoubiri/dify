@@ -9,6 +9,7 @@ import { mergeDefaultValue } from '@/app/components/workflow/nodes/_base/compone
 import { BlockEnum, VarType } from '@/app/components/workflow/types'
 import useInspectVarsCrud from '../../../hooks/use-inspect-vars-crud'
 import { useWorkflow } from '../../../hooks/use-workflow'
+import { useRunInUndoGroup } from '../../../hooks/use-workflow-history'
 
 type Params<T> = {
   id: string
@@ -29,6 +30,7 @@ function useOutputVarList<T>({
   const { renameInspectVarName, deleteInspectVar, nodesWithInspectVars } = useInspectVarsCrud()
 
   const { handleOutVarRenameChange, isVarUsedInNodes, removeUsedVarInNodes } = useWorkflow()
+  const runInUndoGroup = useRunInUndoGroup()
 
   // record the first old name value
   const oldNamesRef = useRef<Record<string, string>>({})
@@ -68,17 +70,18 @@ function useOutputVarList<T>({
             renamedKey,
           )
       })
-      setInputs(newInputs)
-
-      if (changedIndex !== undefined) {
-        const newOutputKeyOrders = produce(outputKeyOrders, (draft) => {
-          draft[changedIndex] = newKey!
-        })
-        onOutputKeyOrdersChange(newOutputKeyOrders)
-      }
+      runInUndoGroup(() => {
+        setInputs(newInputs)
+        if (changedIndex !== undefined) {
+          const newOutputKeyOrders = produce(outputKeyOrders, (draft) => {
+            draft[changedIndex] = newKey!
+          })
+          onOutputKeyOrdersChange(newOutputKeyOrders)
+        }
+        if (renamedKey) handleOutVarRenameChange(id, [id, renamedKey.from], [id, renamedKey.to])
+      })
 
       if (renamedKey) {
-        handleOutVarRenameChange(id, [id, renamedKey.from], [id, renamedKey.to])
         if (!(id in oldNamesRef.current)) oldNamesRef.current[id] = renamedKey.from
         renameInspectNameWithDebounce(id, renamedKey.to)
       } else if (changedIndex === undefined) {
@@ -102,6 +105,7 @@ function useOutputVarList<T>({
       renameInspectNameWithDebounce,
       nodesWithInspectVars,
       deleteInspectVar,
+      runInUndoGroup,
     ],
   )
 
@@ -179,10 +183,12 @@ function useOutputVarList<T>({
   const removeVarInNode = useCallback(() => {
     // The confirmation only covers variables that other nodes still reference,
     // the row itself has to be removed from this node as well.
-    removeOutputVariable(removedIndex)
-    removeUsedVarInNodes(removedVar)
+    runInUndoGroup(() => {
+      removeOutputVariable(removedIndex)
+      removeUsedVarInNodes(removedVar)
+    })
     setIsShowRemoveVarConfirm(false)
-  }, [removeOutputVariable, removedIndex, removeUsedVarInNodes, removedVar])
+  }, [removeOutputVariable, removedIndex, removeUsedVarInNodes, removedVar, runInUndoGroup])
 
   const handleRemoveVariable = useCallback(
     (index: number) => {

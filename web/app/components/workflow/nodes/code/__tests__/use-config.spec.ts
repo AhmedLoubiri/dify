@@ -2,7 +2,7 @@ import type { CodeNodeType, OutputVar } from '../types'
 import type { Variable } from '@/app/components/workflow/types'
 import { act, waitFor } from '@testing-library/react'
 import { BlockEnum, VarType } from '@/app/components/workflow/types'
-import { renderNodeConfig } from '../../__tests__/render-node-config'
+import { renderCollaborativeNodeConfig, renderNodeConfig } from '../../__tests__/render-node-config'
 import { CodeLanguage } from '../types'
 import useConfig from '../use-config'
 
@@ -81,6 +81,16 @@ describe('code/use-config', () => {
     )
     await waitFor(() => expect(result.current.flow.getNode('node')?.data).toMatchObject(defaults))
     expect(result.current.config.outputKeyOrders).toEqual(['default_result'])
+  })
+  it('hydrates code defaults into the shared draft without creating undo history', async () => {
+    const defaults = createData({ outputs: createOutputs('default_result') })
+    const { manager } = await renderCollaborativeNodeConfig(
+      useConfig,
+      createData({ code: '', variables: [], outputs: {} }),
+      { initialStoreState: { nodesDefaultConfigs: { [BlockEnum.Code]: defaults } } },
+    )
+    expect(manager.getNodes()[0]?.data).toMatchObject(defaults)
+    expect(manager.canUndo()).toBe(false)
   })
   it.each(['app', 'knowledge-pipeline'] as const)(
     'loads %s defaults and preserves language across subsequent edits',

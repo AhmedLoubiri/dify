@@ -17,6 +17,7 @@ import { supportFunctionCall } from '@/utils/tool-call'
 import useConfigVision from '../../hooks/use-config-vision'
 import useInspectVarsCrud from '../../hooks/use-inspect-vars-crud'
 import { useNodesReadOnly, useWorkflow } from '../../hooks/use-workflow'
+import { useRunInUndoGroup } from '../../hooks/use-workflow-history'
 import { useStore } from '../../store/workflow'
 import { ChangeType, VarType } from '../../types'
 
@@ -24,6 +25,7 @@ const useConfig = (id: string, payload: ParameterExtractorNodeType) => {
   const { deleteNodeInspectorVars, renameInspectVarName } = useInspectVarsCrud()
   const { nodesReadOnly: readOnly } = useNodesReadOnly()
   const { handleOutVarRenameChange } = useWorkflow()
+  const runInUndoGroup = useRunInUndoGroup()
   const isChatflow = useAtomValue(isChatflowAtom)
 
   const defaultConfig = useStore((s) => s.nodesDefaultConfigs)?.[payload.type]
@@ -76,18 +78,17 @@ const useConfig = (id: string, payload: ParameterExtractorNodeType) => {
       const newInputs = produce(inputs, (draft) => {
         draft.parameters = newParams
       })
-      setInputs(newInputs)
-
-      if (moreInfo && moreInfo?.type === ChangeType.changeVarName && moreInfo.payload) {
-        handleOutVarRenameChange(
-          id,
-          [id, moreInfo.payload.beforeKey],
-          [id, moreInfo.payload.afterKey!],
-        )
-        renameInspectVarName(id, moreInfo.payload.beforeKey, moreInfo.payload.afterKey!)
-      } else {
-        deleteNodeInspectorVars(id)
+      if (moreInfo?.type === ChangeType.changeVarName && moreInfo.payload) {
+        const { beforeKey, afterKey } = moreInfo.payload
+        runInUndoGroup(() => {
+          setInputs(newInputs)
+          handleOutVarRenameChange(id, [id, beforeKey], [id, afterKey!])
+        })
+        renameInspectVarName(id, beforeKey, afterKey!)
+        return
       }
+      setInputs(newInputs)
+      deleteNodeInspectorVars(id)
     },
     [
       deleteNodeInspectorVars,
@@ -95,6 +96,7 @@ const useConfig = (id: string, payload: ParameterExtractorNodeType) => {
       id,
       inputs,
       renameInspectVarName,
+      runInUndoGroup,
       setInputs,
     ],
   )

@@ -5,6 +5,10 @@ import { act } from '@testing-library/react'
 import { useStoreApi } from 'reactflow'
 import { consoleQuery } from '@/service/console'
 import { createTestQueryClient } from '@/test/query-client'
+import {
+  collaborativeResource,
+  connectCollaborativeCanvas,
+} from '../../../__tests__/collaborative-canvas'
 import { createEdge, createNode } from '../../../__tests__/fixtures'
 import { renderWorkflowCanvasHook } from '../../../__tests__/workflow-test-env'
 import { collaborationManager } from '../../../collaboration/core/collaboration-manager'
@@ -87,11 +91,13 @@ describe('useInsertSnippet', () => {
   const renderUseInsertSnippet = ({
     nodes = [createNode({ id: 'existing-node', selected: true, data: { selected: true } })],
     edges = [],
-  }: { nodes?: Node[]; edges?: Edge[] } = {}) =>
+    collaborative = false,
+  }: { nodes?: Node[]; edges?: Edge[]; collaborative?: boolean } = {}) =>
     renderWorkflowCanvasHook(() => ({ ...useInsertSnippet(), reactFlowStore: useStoreApi() }), {
       queryClient,
       nodes,
       edges,
+      resource: collaborative ? collaborativeResource : undefined,
       hooksStoreProps: { doSyncWorkflowDraft: mockHandleSyncWorkflowDraft },
       initialStoreState: {
         debouncedSyncWorkflowDraft: (syncWorkflowDraft) => syncWorkflowDraft(),
@@ -167,9 +173,7 @@ describe('useInsertSnippet', () => {
       }
     })
 
-    it('should write the inserted snippet through the collaborative graph', async () => {
-      const collabSetGraph = vi.spyOn(collaborationManager, 'setGraph')
-      onTestFinished(() => collabSetGraph.mockRestore())
+    it('undoes all inserted snippet nodes and edges in one collaborative step', async () => {
       seedPublishedWorkflow(queryClient, {
         graph: {
           nodes: [
@@ -179,7 +183,10 @@ describe('useInsertSnippet', () => {
           edges: [{ id: 'snippet-edge', source: 'snippet-code', target: 'snippet-end' }],
         },
       })
-      const { result } = renderUseInsertSnippet()
+      const { result } = renderUseInsertSnippet({ collaborative: true })
+      await act(async () => {
+        await connectCollaborativeCanvas(result.current.reactFlowStore)
+      })
 
       await act(async () => {
         await result.current.handleInsertSnippet('snippet-1')
@@ -187,12 +194,22 @@ describe('useInsertSnippet', () => {
 
       const { nodes, edges } = getCanvas(result.current.reactFlowStore)
       expect(nodes).toHaveLength(3)
-      expect(collabSetGraph).toHaveBeenCalledExactlyOnceWith(
-        nodes.map((node) => expect.objectContaining({ id: node.id })),
-        [expect.objectContaining({ source: nodes[1]!.id, target: nodes[2]!.id })],
-        undefined,
-      )
-      expect(edges).toHaveLength(1)
+      expect(edges).toEqual([
+        expect.objectContaining({ source: nodes[1]!.id, target: nodes[2]!.id }),
+      ])
+      act(() => {
+        expect(collaborationManager.undo()).toBe(true)
+      })
+      const undone = getCanvas(result.current.reactFlowStore)
+      expect(undone.nodes.map(({ id }) => id)).toEqual(['existing-node'])
+      expect(undone.edges).toEqual([])
+      expect(collaborationManager.canUndo()).toBe(false)
+      act(() => {
+        expect(collaborationManager.redo()).toBe(true)
+      })
+      expect(getCanvas(result.current.reactFlowStore).edges).toEqual([
+        expect.objectContaining({ id: edges[0]!.id, source: nodes[1]!.id, target: nodes[2]!.id }),
+      ])
     })
 
     it('should leave the canvas untouched while the collaborative graph is not ready', async () => {

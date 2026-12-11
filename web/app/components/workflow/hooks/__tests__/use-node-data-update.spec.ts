@@ -1,13 +1,22 @@
 import { act, waitFor } from '@testing-library/react'
-import { useNodes } from 'reactflow'
+import { useNodes, useStoreApi } from 'reactflow'
+import {
+  collaborativeResource,
+  connectCollaborativeCanvas,
+} from '../../__tests__/collaborative-canvas'
 import { createNode, createWorkflowRunningData } from '../../__tests__/fixtures'
-import { renderWorkflowFlowHook } from '../../__tests__/workflow-test-env'
+import { renderWorkflowCanvasHook } from '../../__tests__/workflow-test-env'
+import { collaborationManager } from '../../collaboration/core/collaboration-manager'
 import { useNodeDataUpdate } from '../use-node-data-update'
 
-const setup = (readonly = false) => {
+const setup = (readonly = false, collaborative = false) => {
   const sync = vi.fn().mockResolvedValue(undefined)
-  const rendered = renderWorkflowFlowHook(
-    () => ({ ...useNodeDataUpdate(), nodes: useNodes<{ value: string }>() }),
+  const rendered = renderWorkflowCanvasHook(
+    () => ({
+      ...useNodeDataUpdate(),
+      nodes: useNodes<{ value: string; title: string }>(),
+      canvas: useStoreApi(),
+    }),
     {
       nodes: [
         createNode({ id: 'node-1', data: { title: 'Node 1', value: 'original' } }),
@@ -15,6 +24,7 @@ const setup = (readonly = false) => {
       ],
       hooksStoreProps: { doSyncWorkflowDraft: sync },
       initialStoreState: readonly ? { workflowRunningData: createWorkflowRunningData() } : {},
+      resource: collaborative ? collaborativeResource : undefined,
     },
   )
   return { ...rendered, sync }
@@ -48,6 +58,63 @@ it('merges edits into the target node and saves only when draft synchronization 
     value: 'saved',
     extra: true,
   })
+})
+
+async function startCollaborativeEditing() {
+  const { result } = setup(false, true)
+  await act(async () => {
+    await connectCollaborativeCanvas(result.current.canvas)
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  return {
+    editTitle: (id: string, title: string) =>
+      act(() => result.current.handleNodeDataUpdate({ id, data: { title } })),
+    titles: () => result.current.nodes.map(({ data }) => data.title),
+  }
+}
+
+it('reverts ten successive title edits with one undo and reapplies them with one redo', async () => {
+  const { editTitle, titles } = await startCollaborativeEditing()
+  const title = 'New title!'
+  for (let i = 1; i <= title.length; i++) {
+    editTitle('node-1', title.slice(0, i))
+    vi.advanceTimersByTime(50)
+  }
+  expect(titles()).toEqual([title, 'Node 2'])
+  act(() => {
+    expect(collaborationManager.undo()).toBe(true)
+  })
+  expect(titles()).toEqual(['Node 1', 'Node 2'])
+  expect(collaborationManager.canUndo()).toBe(false)
+  act(() => {
+    expect(collaborationManager.redo()).toBe(true)
+  })
+  expect(titles()).toEqual([title, 'Node 2'])
+})
+
+it.each([
+  { nextId: 'node-2', delay: 50, intermediate: ['First', 'Node 2'], reason: 'switching nodes' },
+  {
+    nextId: 'node-1',
+    delay: 401,
+    intermediate: ['First', 'Node 2'],
+    reason: 'pausing on one node',
+  },
+])('starts a separate undo step after $reason', async ({ nextId, delay, intermediate }) => {
+  const { editTitle, titles } = await startCollaborativeEditing()
+  editTitle('node-1', 'First')
+  vi.advanceTimersByTime(delay)
+  editTitle(nextId, 'Second')
+
+  act(() => {
+    expect(collaborationManager.undo()).toBe(true)
+  })
+  expect(titles()).toEqual(intermediate)
+  act(() => {
+    expect(collaborationManager.undo()).toBe(true)
+  })
+  expect(titles()).toEqual(['Node 1', 'Node 2'])
+  expect(collaborationManager.canUndo()).toBe(false)
 })
 
 it('updates the graph and immediately saves with the requested error policy and callback', async () => {

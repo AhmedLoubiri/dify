@@ -1,13 +1,18 @@
 import type { NodeProps } from 'reactflow'
 import type { Node } from '../../types'
 import { detectPlatform } from '@tanstack/react-hotkeys'
-import { act, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ReactFlowProvider, useStoreApi } from 'reactflow'
 import { seedModelProviderQueries } from '@/test/console/model-provider'
 import { createConsoleQueryWrapper, seedAppDslVersion } from '@/test/console/query-data'
+import {
+  collaborativeResource,
+  connectCollaborativeCanvas,
+} from '../../__tests__/collaborative-canvas'
 import { createNode } from '../../__tests__/fixtures'
 import { renderWorkflowComponent } from '../../__tests__/workflow-test-env'
+import { collaborationManager } from '../../collaboration/core/collaboration-manager'
 import { CUSTOM_NODE } from '../../constants'
 import { CUSTOM_ITERATION_START_NODE } from '../../nodes/iteration-start/constants'
 import { WorkflowCanvas } from '../../shortcuts/workflow-canvas'
@@ -64,8 +69,10 @@ function Canvas({ nodes }: { nodes: Node[] }) {
 function setup({
   nodes = [node()],
   initialStoreState,
+  collaborative = false,
 }: {
   nodes?: Node[]
+  collaborative?: boolean
   initialStoreState?: NonNullable<
     Parameters<typeof renderWorkflowComponent>[1]
   >['initialStoreState']
@@ -81,12 +88,38 @@ function setup({
     {
       queryClient,
       initialStoreState,
+      resource: collaborative ? collaborativeResource : undefined,
       historyStore: { nodes, edges: [] },
       hooksStoreProps: { doSyncWorkflowDraft: sync },
     },
   )
   return { ...rendered, sync, user: userEvent.setup() }
 }
+
+it('undoes five rapid arrow nudges as one collaborative move', async () => {
+  setup({ collaborative: true })
+  await focusNode()
+  await act(async () => {
+    await connectCollaborativeCanvas(flowStore)
+  })
+  const target = screen.getByRole('button', { name: 'Node node' })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  for (let i = 0; i < 5; i++) {
+    fireEvent.keyDown(target, { key: 'ArrowRight', repeat: i > 0 })
+    vi.advanceTimersByTime(50)
+  }
+  expect(getNodes()[0]!.position).toEqual({ x: 25, y: 0 })
+
+  act(() => {
+    expect(collaborationManager.undo()).toBe(true)
+  })
+  expect(getNodes()[0]!.position).toEqual({ x: 0, y: 0 })
+  expect(collaborationManager.canUndo()).toBe(false)
+  act(() => {
+    expect(collaborationManager.redo()).toBe(true)
+  })
+  expect(getNodes()[0]!.position).toEqual({ x: 25, y: 0 })
+})
 
 it('moves from the origin, syncs the draft and restores positions through canvas undo and redo', async () => {
   const { user, store, sync } = setup()

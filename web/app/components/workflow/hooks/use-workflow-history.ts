@@ -44,6 +44,29 @@ function useCollaborativeHistoryAppId() {
   return resource.kind === 'app' && resource.collaborationEnabled ? resource.appId : undefined
 }
 
+function useCollaborativeHistoryActive(appId: string | undefined) {
+  return useCallback(
+    () => Boolean(appId && collaborationManager.hasActiveDraftSession(appId)),
+    [appId],
+  )
+}
+
+export function useRunInUndoGroup() {
+  const appId = useCollaborativeHistoryAppId()
+  const isCollaborativeHistoryActive = useCollaborativeHistoryActive(appId)
+  return useCallback(
+    (update: () => void) => {
+      const end = isCollaborativeHistoryActive() ? collaborationManager.startUndoGroup() : undefined
+      try {
+        update()
+      } finally {
+        end?.()
+      }
+    },
+    [isCollaborativeHistoryActive],
+  )
+}
+
 export function useWorkflowHistoryStatus() {
   const appId = useCollaborativeHistoryAppId()
   const { temporal } = useWorkflowStore()
@@ -73,10 +96,7 @@ export const useWorkflowHistory = () => {
   const { store: workflowHistoryStore } = useWorkflowHistoryStore()
   const { t } = useTranslation(['workflow'])
   const appId = useCollaborativeHistoryAppId()
-  const isCollaborativeHistoryActive = useCallback(
-    () => Boolean(appId && collaborationManager.hasActiveDraftSession(appId)),
-    [appId],
-  )
+  const isCollaborativeHistoryActive = useCollaborativeHistoryActive(appId)
 
   const startUndoGroup = useCallback(() => {
     if (isCollaborativeHistoryActive()) return collaborationManager.startUndoGroup()

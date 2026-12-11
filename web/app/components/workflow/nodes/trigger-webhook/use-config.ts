@@ -9,6 +9,7 @@ import useNodeCrud from '@/app/components/workflow/nodes/_base/hooks/use-node-cr
 import { toast } from '@/app/notifications'
 import { consoleQuery } from '@/service/console'
 import { useNodesReadOnly, useWorkflow } from '../../hooks/use-workflow'
+import { useRunInUndoGroup } from '../../hooks/use-workflow-history'
 import {
   updateContentType,
   updateMethod,
@@ -39,6 +40,7 @@ export const useConfig = (id: string, payload: WebhookTriggerNodeType) => {
   const appId = useAtomValue(editorAppIdAtom)
   const queryClient = useQueryClient()
   const { isVarUsedInNodes, removeUsedVarInNodes } = useWorkflow()
+  const runInUndoGroup = useRunInUndoGroup()
 
   const notifyVarError = useCallback(
     (key: string) => {
@@ -64,68 +66,48 @@ export const useConfig = (id: string, payload: WebhookTriggerNodeType) => {
 
   const handleContentTypeChange = useCallback(
     (contentType: string) => {
-      setInputs(
-        updateContentType({
-          inputs,
-          id,
-          contentType,
-          isVarUsedInNodes,
-          removeUsedVarInNodes,
-        }),
-      )
+      runInUndoGroup(() => {
+        setInputs(
+          updateContentType({ inputs, id, contentType, isVarUsedInNodes, removeUsedVarInNodes }),
+        )
+      })
     },
-    [inputs, setInputs, id, isVarUsedInNodes, removeUsedVarInNodes],
+    [inputs, setInputs, id, isVarUsedInNodes, removeUsedVarInNodes, runInUndoGroup],
+  )
+
+  const handleSourceFieldsChange = useCallback(
+    ({
+      sourceType,
+      nextData,
+    }: Pick<Parameters<typeof updateSourceFields>[0], 'sourceType' | 'nextData'>) => {
+      runInUndoGroup(() => {
+        setInputs(
+          updateSourceFields({
+            inputs,
+            id,
+            sourceType,
+            nextData,
+            notifyError: notifyVarError,
+            isVarUsedInNodes,
+            removeUsedVarInNodes,
+          }),
+        )
+      })
+    },
+    [id, inputs, isVarUsedInNodes, notifyVarError, removeUsedVarInNodes, runInUndoGroup, setInputs],
   )
 
   const handleParamsChange = useCallback(
-    (params: WebhookParameter[]) => {
-      setInputs(
-        updateSourceFields({
-          inputs,
-          id,
-          sourceType: 'param',
-          nextData: params,
-          notifyError: notifyVarError,
-          isVarUsedInNodes,
-          removeUsedVarInNodes,
-        }),
-      )
-    },
-    [id, inputs, isVarUsedInNodes, notifyVarError, removeUsedVarInNodes, setInputs],
+    (nextData: WebhookParameter[]) => handleSourceFieldsChange({ sourceType: 'param', nextData }),
+    [handleSourceFieldsChange],
   )
-
   const handleHeadersChange = useCallback(
-    (headers: WebhookHeader[]) => {
-      setInputs(
-        updateSourceFields({
-          inputs,
-          id,
-          sourceType: 'header',
-          nextData: headers,
-          notifyError: notifyVarError,
-          isVarUsedInNodes,
-          removeUsedVarInNodes,
-        }),
-      )
-    },
-    [id, inputs, isVarUsedInNodes, notifyVarError, removeUsedVarInNodes, setInputs],
+    (nextData: WebhookHeader[]) => handleSourceFieldsChange({ sourceType: 'header', nextData }),
+    [handleSourceFieldsChange],
   )
-
   const handleBodyChange = useCallback(
-    (body: WebhookParameter[]) => {
-      setInputs(
-        updateSourceFields({
-          inputs,
-          id,
-          sourceType: 'body',
-          nextData: body,
-          notifyError: notifyVarError,
-          isVarUsedInNodes,
-          removeUsedVarInNodes,
-        }),
-      )
-    },
-    [id, inputs, isVarUsedInNodes, notifyVarError, removeUsedVarInNodes, setInputs],
+    (nextData: WebhookParameter[]) => handleSourceFieldsChange({ sourceType: 'body', nextData }),
+    [handleSourceFieldsChange],
   )
 
   const handleAsyncModeChange = useCallback(
@@ -162,10 +144,12 @@ export const useConfig = (id: string, payload: WebhookTriggerNodeType) => {
           retry: false,
         }),
       )
-      setInputs(updateWebhookUrls(inputs, response.webhook_url, response.webhook_debug_url))
+      setInputs(updateWebhookUrls(inputs, response.webhook_url, response.webhook_debug_url), {
+        origin: 'sys:hydrate',
+      })
     } catch (error: unknown) {
       console.error('Failed to generate webhook URL:', error)
-      setInputs(updateWebhookUrls(inputs, ''))
+      setInputs(updateWebhookUrls(inputs, ''), { origin: 'sys:hydrate' })
     }
   }, [appId, id, inputs, setInputs, queryClient])
 

@@ -3,13 +3,17 @@ import type { EditorResource } from '@/app/components/workflow/editor-resource/r
 import type { CodeNodeType } from '@/app/components/workflow/nodes/code/types'
 import type { ConversationVariable, Node } from '@/app/components/workflow/types'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { useStoreApi } from 'reactflow'
+import { asCollaborationStore } from '@/app/components/workflow/__tests__/collaborative-canvas'
 import { renderWorkflowFlowComponent } from '@/app/components/workflow/__tests__/workflow-test-env'
+import { createCollaborationTestEnvironment } from '@/app/components/workflow/collaboration/core/__tests__/test-collaboration-session'
+import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import { createHooksStore, HooksStoreContext } from '@/app/components/workflow/hooks-store/store'
 import { conversationVarValuesQueryOptions } from '@/service/workflow-queries'
+import { createDeferred } from '@/test/deferred'
 import ChatVariablePanel from '../index'
 import { ChatVarType } from '../type'
 
@@ -43,8 +47,9 @@ function InspectVariables({ children }: { children: ReactNode }) {
     </HooksStoreContext>
   )
 }
-const render = (ui: ReactElement) =>
+const render = (ui: ReactElement, collaborationEnabled = false) =>
   renderWorkflowFlowComponent(<InspectVariables>{ui}</InspectVariables>, {
+    resource: { ...appResource, collaborationEnabled },
     nodes: mockFlowNodes,
     initialStoreState: {
       conversationVariables: mockConversationVariables,
@@ -252,4 +257,75 @@ describe('ChatVariablePanel', () => {
     ])
     expect(store.getState().conversationVariables).toEqual([])
   })
+
+  it.each(['rename', 'delete'] as const)(
+    'syncs conversation variable %s and waits for both writes without an undo entry',
+    async (action) => {
+      const user = userEvent.setup()
+      mockFlowNodes[0]!.data.variables = [
+        { variable: 'topic', value_selector: ['conversation', 'conversation_var'] },
+      ]
+      const persistence = createDeferred()
+      mockUpdateConversationVariables.mockReturnValueOnce(persistence.promise)
+      render(<ChatVariablePanel />, true)
+
+      const collaboration = createCollaborationTestEnvironment()
+      collaboration.setup()
+      onTestFinished(collaboration.cleanup)
+      const local = await collaboration.createSession({
+        appId: appResource.appId,
+        manager: collaborationManager,
+        nodes: mockFlowNodes,
+        reactFlowStore: asCollaborationStore(flowStore),
+        autoAck: false,
+        joined: false,
+        preserveEmits: true,
+      })
+      await act(async () => {
+        local.join()
+      })
+      const remote = await collaboration.createSession({ server: local.server })
+
+      if (action === 'rename') {
+        await user.click(screen.getByRole('button', { name: 'edit-conversation_var' }))
+        const name = screen.getByPlaceholderText('workflow.chatVariable.modal.namePlaceholder')
+        await user.clear(name)
+        await user.type(name, 'renamed_var')
+        await user.click(screen.getByRole('button', { name: 'common.operation.save' }))
+      } else {
+        await user.click(screen.getByRole('button', { name: 'delete-conversation_var' }))
+        await user.click(screen.getByRole('button', { name: 'common.operation.confirm' }))
+      }
+      await waitFor(() => expect(mockUpdateConversationVariables).toHaveBeenCalledOnce())
+      await waitFor(() =>
+        expect(local.emit).toHaveBeenCalledWith(
+          'graph_event',
+          expect.any(Object),
+          expect.any(Function),
+        ),
+      )
+      const ready = vi.fn()
+      const barrier = collaborationManager.waitForDraftWrites(appResource.appId).then(ready)
+      const payload = local.emit.mock.calls.find(([event]) => event === 'graph_event')?.[1]
+      expect(payload).toBeDefined()
+      remote.receive('graph_update', { ...payload, seq: 1 })
+      local.acknowledge('graph_event', { ok: true, epoch: 1, seq: 1 }, 200)
+      const variables = [
+        {
+          variable: 'topic',
+          value_selector: action === 'rename' ? ['conversation', 'renamed_var'] : [],
+        },
+      ]
+      expect(flowStore.getState().getNodes()[0]?.data.variables).toEqual(variables)
+      await waitFor(() => expect(remote.state.getNodes()[0]).toMatchObject({ data: { variables } }))
+      expect(ready).not.toHaveBeenCalled()
+      await act(async () => {
+        persistence.resolve()
+        await barrier
+      })
+      expect(ready).toHaveBeenCalledOnce()
+      expect(collaborationManager.canUndo()).toBe(false)
+      expect(remote.manager.canUndo()).toBe(false)
+    },
+  )
 })

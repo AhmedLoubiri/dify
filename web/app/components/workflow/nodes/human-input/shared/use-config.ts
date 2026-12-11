@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useUpdateNodeInternals } from 'reactflow'
 import { useEdgesInteractions } from '@/app/components/workflow/hooks/use-edges-interactions'
 import { useNodesReadOnly } from '@/app/components/workflow/hooks/use-workflow'
+import { useRunInUndoGroup } from '@/app/components/workflow/hooks/use-workflow-history'
 import useNodeCrud from '@/app/components/workflow/nodes/_base/hooks/use-node-crud'
 import useHumanInputFormContent from './use-form-content'
 
@@ -13,6 +14,7 @@ const useHumanInputSharedConfig = <T extends HumanInputSharedNodeType>(id: strin
   const { inputs, setInputs } = useNodeCrud<T>(id, payload)
   const formContentHook = useHumanInputFormContent(id, payload)
   const { handleEdgeDeleteByDeleteBranch, handleEdgeSourceHandleChange } = useEdgesInteractions()
+  const runInUndoGroup = useRunInUndoGroup()
   const [structuredOutputCollapsed, setStructuredOutputCollapsed] = useState(true)
 
   const handleUserActionAdd = (newAction: UserAction) => {
@@ -23,21 +25,27 @@ const useHumanInputSharedConfig = <T extends HumanInputSharedNodeType>(id: strin
     const newActions = produce(inputs.user_actions, (draft) => {
       if (draft[index]) draft[index] = updatedAction
     })
-    setInputs({ ...inputs, user_actions: newActions })
-
+    const nextInputs = { ...inputs, user_actions: newActions }
     const oldAction = inputs.user_actions[index]
-    if (oldAction && oldAction.id !== updatedAction.id) {
-      handleEdgeSourceHandleChange(id, oldAction.id, updatedAction.id)
-      updateNodeInternals(id)
+    if (!oldAction || oldAction.id === updatedAction.id) {
+      setInputs(nextInputs)
+      return
     }
+    runInUndoGroup(() => {
+      setInputs(nextInputs)
+      handleEdgeSourceHandleChange(id, oldAction.id, updatedAction.id)
+    })
+    updateNodeInternals(id)
   }
 
   const handleUserActionDelete = (actionId: string) => {
-    setInputs({
-      ...inputs,
-      user_actions: inputs.user_actions.filter((action) => action.id !== actionId),
+    runInUndoGroup(() => {
+      setInputs({
+        ...inputs,
+        user_actions: inputs.user_actions.filter((action) => action.id !== actionId),
+      })
+      handleEdgeDeleteByDeleteBranch(id, actionId)
     })
-    handleEdgeDeleteByDeleteBranch(id, actionId)
   }
 
   const handleTimeoutChange = ({ timeout, unit }: { timeout: number; unit: 'hour' | 'day' }) => {

@@ -3,9 +3,10 @@ import type { CodeNodeType, OutputVar } from './types'
 import { useQueries } from '@tanstack/react-query'
 import { produce } from 'immer'
 import { useAtomValue } from 'jotai'
-import { useCallback, useEffect, useEffectEvent, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import {
   editorAppIdAtom,
+  editorCollaborationEnabledAtom,
   editorPipelineIdAtom,
 } from '@/app/components/workflow/editor-resource/state'
 import useNodeCrud from '@/app/components/workflow/nodes/_base/hooks/use-node-crud'
@@ -36,6 +37,7 @@ const useConfig = (id: string, payload: CodeNodeType) => {
   const { nodesReadOnly: readOnly } = useNodesReadOnly()
 
   const appId = useAtomValue(editorAppIdAtom)
+  const collaborationEnabled = useAtomValue(editorCollaborationEnabledAtom)
   const pipelineId = useAtomValue(editorPipelineIdAtom)
 
   const codeDefaultInput = (codeLanguage: CodeLanguage) => ({
@@ -79,18 +81,27 @@ const useConfig = (id: string, payload: CodeNodeType) => {
     setInputs,
   })
 
-  const [outputKeyOrders, setOutputKeyOrders] = useState<string[]>(() =>
+  const [preferredOutputOrder, setPreferredOutputOrder] = useState<string[]>(() =>
     getInitialOutputKeyOrders(inputs, defaultConfig),
   )
   const syncOutputKeyOrders = useCallback((outputs: OutputVar) => {
-    setOutputKeyOrders(Object.keys(outputs))
+    setPreferredOutputOrder(Object.keys(outputs))
   }, [])
   const [prevDefaultConfig, setPrevDefaultConfig] = useState(defaultConfig)
   if (prevDefaultConfig !== defaultConfig) {
     setPrevDefaultConfig(defaultConfig)
     const nextOrders = getInitialOutputKeyOrders(inputs, defaultConfig)
-    if (nextOrders.length > 0) setOutputKeyOrders(nextOrders)
+    if (nextOrders.length > 0) setPreferredOutputOrder(nextOrders)
   }
+  const outputKeyOrders = useMemo(() => {
+    if (!collaborationEnabled) return preferredOutputOrder
+
+    const keys = Object.keys(inputs.outputs ?? {})
+    const preferredKeys = new Set(preferredOutputOrder)
+    return keys.length === preferredKeys.size && keys.every((key) => preferredKeys.has(key))
+      ? preferredOutputOrder
+      : keys
+  }, [collaborationEnabled, inputs.outputs, preferredOutputOrder])
 
   const initCodeConfig = useEffectEvent(() => {
     if (inputs.code) return
@@ -209,7 +220,7 @@ const useConfig = (id: string, payload: CodeNodeType) => {
     inputs,
     setInputs,
     outputKeyOrders,
-    onOutputKeyOrdersChange: setOutputKeyOrders,
+    onOutputKeyOrdersChange: setPreferredOutputOrder,
   })
 
   const filterVar = useCallback((varPayload: Var) => {

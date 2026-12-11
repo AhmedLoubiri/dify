@@ -13,6 +13,7 @@ import { createExternalAgentAsset } from '@/test/console/external-agents'
 import { seedModelProviderQueries } from '@/test/console/model-provider'
 import { createConsoleQueryWrapper, seedAppDslVersion } from '@/test/console/query-data'
 import { createDeferred } from '@/test/deferred'
+import { connectCollaborativeCanvas } from '../../__tests__/collaborative-canvas'
 import { createEdge, createNode } from '../../__tests__/fixtures'
 import { renderWorkflowFlowHook } from '../../__tests__/workflow-test-env'
 import { createCollaborationTestEnvironment } from '../../collaboration/core/__tests__/test-collaboration-session'
@@ -450,6 +451,93 @@ it('copies selected nodes with their internal connections and pastes an independ
     expect.objectContaining({ source: added[0]!.id, target: added[1]!.id }),
   )
   expect(result.current.edges).toHaveLength(3)
+})
+
+it.each(['paste', 'duplicate'] as const)(
+  'undoes a collaborative %s of multiple nodes and their internal edge',
+  async (action) => {
+    const nodes = [
+      codeNode('a', { data: { _isBundled: true } }),
+      codeNode('b', { data: { _isBundled: true } }),
+      codeNode('c'),
+    ]
+    const edges = [
+      createEdge({ id: 'a-b', source: 'a', target: 'b' }),
+      createEdge({ id: 'b-c', source: 'b', target: 'c' }),
+    ]
+    const { result } = setup({ nodes, edges, collaborationEnabled: true })
+    await act(async () => {
+      await connectCollaborativeCanvas(result.current.canvas)
+    })
+    if (action === 'paste') {
+      act(() => result.current.handleNodesCopy())
+      await act(async () => result.current.handleNodesPaste())
+    } else {
+      act(() => result.current.handleNodesDuplicate())
+    }
+    await waitFor(() => expect(result.current.nodes).toHaveLength(5))
+    const pasted = result.current.nodes.filter((node) => !nodes.some(({ id }) => node.id === id))
+    expect(result.current.edges).toContainEqual(
+      expect.objectContaining({ source: pasted[0]!.id, target: pasted[1]!.id }),
+    )
+
+    act(() => result.current.handleHistoryBack())
+    expect(result.current.nodes.map(({ id }) => id).sort()).toEqual(['a', 'b', 'c'])
+    expect(result.current.edges.map(({ id }) => id).sort()).toEqual(['a-b', 'b-c'])
+    expect(collaborationManager.canUndo()).toBe(false)
+    act(() => result.current.handleHistoryForward())
+    expect(result.current.nodes).toHaveLength(5)
+    expect(result.current.edges).toHaveLength(3)
+  },
+)
+
+it('undoes a collaborative replacement and restores the original configuration and connections', async () => {
+  const original = codeNode('replaced', {
+    data: { title: 'Custom calculation', code: 'return input', selected: true },
+  })
+  const nodes = [codeNode('a'), original, codeNode('b')]
+  const edges = [
+    createEdge({
+      id: 'incoming',
+      source: 'a',
+      target: original.id,
+      sourceHandle: 'source',
+      targetHandle: 'target',
+    }),
+    createEdge({
+      id: 'outgoing',
+      source: original.id,
+      target: 'b',
+      sourceHandle: 'source',
+      targetHandle: 'target',
+    }),
+  ]
+  const { result } = setup({ nodes, edges, collaborationEnabled: true })
+  await act(async () => {
+    await connectCollaborativeCanvas(result.current.canvas)
+  })
+  act(() => result.current.handleNodeChange(original.id, BlockEnum.TemplateTransform, 'source'))
+  const replacement = result.current.nodes.find(
+    ({ data }) => data.type === BlockEnum.TemplateTransform,
+  )!
+  expect(replacement).toBeDefined()
+  expect(result.current.edges).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ source: 'a', target: replacement.id }),
+      expect.objectContaining({ source: replacement.id, target: 'b' }),
+    ]),
+  )
+
+  act(() => result.current.handleHistoryBack())
+  expect(result.current.nodes.find(({ id }) => id === original.id)?.data).toMatchObject({
+    title: 'Custom calculation',
+    code: 'return input',
+    type: BlockEnum.Code,
+  })
+  expect(result.current.edges).toEqual(
+    expect.arrayContaining(edges.map((edge) => expect.objectContaining(edge))),
+  )
+  expect(collaborationManager.canUndo()).toBe(false)
 })
 
 it('keeps the selected agent while requesting a fresh binding for a pasted external node', async () => {

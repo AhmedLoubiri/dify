@@ -1,7 +1,7 @@
 import type { HttpNodeType } from '../types'
 import { act, waitFor } from '@testing-library/react'
 import { BlockEnum } from '@/app/components/workflow/types'
-import { renderNodeConfig } from '../../__tests__/render-node-config'
+import { renderCollaborativeNodeConfig, renderNodeConfig } from '../../__tests__/render-node-config'
 import { parseCurl } from '../components/curl-parser'
 import { APIType, AuthorizationType, BodyPayloadValueType, BodyType, Method } from '../types'
 import useConfig from '../use-config'
@@ -32,7 +32,7 @@ const renderConfig = (data = createPayload()) =>
 describe('http/use-config', () => {
   it('waits for defaults then normalizes persisted legacy body data', async () => {
     const payload = createPayload()
-    const { result, store } = renderNodeConfig(useConfig, payload)
+    const { result, store, manager } = await renderCollaborativeNodeConfig(useConfig, payload)
     expect(result.current.config.isDataReady).toBe(false)
     expect(result.current.flow.getNode('node')?.data).toMatchObject(payload)
     act(() =>
@@ -57,6 +57,10 @@ describe('http/use-config', () => {
     expect(result.current.config.headers).toEqual([
       expect.objectContaining({ key: 'accept', value: 'application/json' }),
     ])
+    expect(manager.getNodes()[0]?.data).toMatchObject({
+      body: result.current.flow.getNode('node')?.data.body,
+    })
+    expect(manager.canUndo()).toBe(false)
   })
   it('normalizes legacy missing form body data to an editable empty list', () => {
     const { result } = renderConfig(

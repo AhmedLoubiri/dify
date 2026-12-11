@@ -3,7 +3,7 @@ import { act, waitFor } from '@testing-library/react'
 import { seedAccountProfileQuery } from '@/test/console/account-profile'
 import { createConsoleQueryWrapper } from '@/test/console/query-data'
 import { BlockEnum } from '../../../types'
-import { renderNodeConfig } from '../../__tests__/render-node-config'
+import { renderCollaborativeNodeConfig, renderNodeConfig } from '../../__tests__/render-node-config'
 import useConfig from '../use-config'
 
 const createData = (overrides: Partial<ScheduleTriggerNodeType> = {}): ScheduleTriggerNodeType => ({
@@ -17,10 +17,10 @@ const createData = (overrides: Partial<ScheduleTriggerNodeType> = {}): ScheduleT
   ...overrides,
 })
 
-it('derives missing schedule defaults from the account timezone', () => {
+it('derives missing schedule defaults from the account timezone without creating undo history', async () => {
   const { queryClient } = createConsoleQueryWrapper()
   seedAccountProfileQuery(queryClient, { timezone: 'Asia/Shanghai' })
-  const { result } = renderNodeConfig(
+  const { result, manager } = await renderCollaborativeNodeConfig(
     useConfig,
     createData({
       frequency: undefined,
@@ -37,6 +37,8 @@ it('derives missing schedule defaults from the account timezone', () => {
       visual_config: { time: '12:00 AM', weekdays: ['sun'], on_minute: 0, monthly_days: [1] },
     }),
   )
+  expect(manager.getNodes()[0]?.data).toMatchObject({ timezone: 'Asia/Shanghai' })
+  expect(manager.canUndo()).toBe(false)
 })
 
 it('persists consecutive schedule edits and clears the stale cron expression', () => {

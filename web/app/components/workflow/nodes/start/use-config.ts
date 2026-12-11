@@ -11,11 +11,13 @@ import { toast } from '@/app/notifications'
 import { hasDuplicateStr } from '@/utils/var'
 import useInspectVarsCrud from '../../hooks/use-inspect-vars-crud'
 import { useNodesReadOnly, useWorkflow } from '../../hooks/use-workflow'
+import { useRunInUndoGroup } from '../../hooks/use-workflow-history'
 
 const useConfig = (id: string, payload: StartNodeType) => {
   const { t } = useTranslation(['appDebug'])
   const { nodesReadOnly: readOnly } = useNodesReadOnly()
   const { handleOutVarRenameChange, isVarUsedInNodes, removeUsedVarInNodes } = useWorkflow()
+  const runInUndoGroup = useRunInUndoGroup()
   const isChatflow = useAtomValue(isChatflowAtom)
 
   const { inputs, setInputs } = useNodeCrud<StartNodeType>(id, payload)
@@ -47,19 +49,18 @@ const useConfig = (id: string, payload: StartNodeType) => {
       const newInputs = produce(inputs, (draft) => {
         draft.variables = newList
       })
-      setInputs(newInputs)
       if (moreInfo?.payload?.type === ChangeType.changeVarName) {
-        const changedVar = newList[moreInfo.index]
-        handleOutVarRenameChange(
-          id,
-          [id, inputs.variables[moreInfo.index]!.variable],
-          [id, changedVar!.variable],
-        )
-        renameInspectVarName(id, inputs.variables[moreInfo.index]!.variable, changedVar!.variable)
-      } else if (moreInfo?.payload?.type !== ChangeType.remove) {
-        // edit var type
-        deleteNodeInspectorVars(id)
+        const oldName = inputs.variables[moreInfo.index]!.variable
+        const newName = newList[moreInfo.index]!.variable
+        runInUndoGroup(() => {
+          setInputs(newInputs)
+          handleOutVarRenameChange(id, [id, oldName], [id, newName])
+        })
+        renameInspectVarName(id, oldName, newName)
+        return
       }
+      setInputs(newInputs)
+      if (moreInfo?.payload?.type !== ChangeType.remove) deleteNodeInspectorVars(id)
     },
     [
       deleteInspectVar,
@@ -70,6 +71,7 @@ const useConfig = (id: string, payload: StartNodeType) => {
       isVarUsedInNodes,
       nodesWithInspectVars,
       renameInspectVarName,
+      runInUndoGroup,
       setInputs,
     ],
   )
@@ -82,8 +84,10 @@ const useConfig = (id: string, payload: StartNodeType) => {
       .find((node) => node.nodeId === id)
       ?.vars.find((variable) => variable.name === removedVar[1])?.id
     if (varId) deleteInspectVar(id, varId)
-    setInputs(newInputs)
-    removeUsedVarInNodes(removedVar)
+    runInUndoGroup(() => {
+      setInputs(newInputs)
+      removeUsedVarInNodes(removedVar)
+    })
     setIsShowRemoveVarConfirm(false)
   }, [
     deleteInspectVar,
@@ -93,6 +97,7 @@ const useConfig = (id: string, payload: StartNodeType) => {
     removeUsedVarInNodes,
     removedIndex,
     removedVar,
+    runInUndoGroup,
     setInputs,
   ])
 

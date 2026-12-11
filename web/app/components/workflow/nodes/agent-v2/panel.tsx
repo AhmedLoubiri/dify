@@ -24,6 +24,7 @@ import {
 import { editorResourceAtom, isChatflowAtom } from '@/app/components/workflow/editor-resource/state'
 import { useEdgesInteractions } from '@/app/components/workflow/hooks/use-edges-interactions'
 import { useNodesReadOnly, useWorkflow } from '@/app/components/workflow/hooks/use-workflow'
+import { useRunInUndoGroup } from '@/app/components/workflow/hooks/use-workflow-history'
 import { useStore } from '@/app/components/workflow/store/workflow'
 import { AgentRosterConfigurationPanel } from '@/features/agent-v2/agent-editor/roster-panel'
 import { WorkflowInlineAgentEditor } from '@/features/agent-v2/agent-editor/workflow-panel'
@@ -65,6 +66,7 @@ export function AgentV2Panel({ id, data }: NodePanelProps<AgentV2NodeType>) {
   const { handleNodeDataUpdate, handleNodeDataUpdateWithSyncDraft } = useNodeDataUpdate()
   const { removeBranchEdges } = useEdgesInteractions()
   const { removeUsedVarInNodes } = useWorkflow()
+  const runInUndoGroup = useRunInUndoGroup()
   const { nodesReadOnly } = useNodesReadOnly()
   const [outputEditHandle] = useState(() => createPopoverHandle<AgentOutputEditTarget>())
   const openInlineAgentPanelNodeId = useStore((state) => state.openInlineAgentPanelNodeId)
@@ -239,28 +241,30 @@ export function AgentV2Panel({ id, data }: NodePanelProps<AgentV2NodeType>) {
       setOpenInlineAgentPanelNodeId(undefined)
       const current = inputsRef.current
       const external = createExternalAgentWorkflowPreviewData(agent)
-      if (current.agent_output_routes?.enabled) {
-        removeUsedVarInNodes([id, 'switch'])
-        removeBranchEdges(id, current.agent_output_routes.routes?.map((route) => route.id) ?? [])
-      }
-      handleNodeDataUpdateWithSyncDraft(
-        {
-          id,
-          data: {
-            ...external,
-            agent_task: current.agent_task ?? '',
-            agent_output_routes: undefined,
-            _targetBranches: [],
-            default_value: undefined,
-            retry_config: undefined,
-            agent_roster: undefined,
-            _openInlineAgentPanel: undefined,
-            _singleRunningStatus: undefined,
-            _isSingleRun: undefined,
+      runInUndoGroup(() => {
+        if (current.agent_output_routes?.enabled) {
+          removeUsedVarInNodes([id, 'switch'])
+          removeBranchEdges(id, current.agent_output_routes.routes?.map((route) => route.id) ?? [])
+        }
+        handleNodeDataUpdateWithSyncDraft(
+          {
+            id,
+            data: {
+              ...external,
+              agent_task: current.agent_task ?? '',
+              agent_output_routes: undefined,
+              _targetBranches: [],
+              default_value: undefined,
+              retry_config: undefined,
+              agent_roster: undefined,
+              _openInlineAgentPanel: undefined,
+              _singleRunningStatus: undefined,
+              _isSingleRun: undefined,
+            },
           },
-        },
-        { sync: true, notRefreshWhenSyncError: true },
-      )
+          { sync: true, notRefreshWhenSyncError: true },
+        )
+      })
     },
     [
       handleNodeDataUpdateWithSyncDraft,
@@ -268,6 +272,7 @@ export function AgentV2Panel({ id, data }: NodePanelProps<AgentV2NodeType>) {
       removeBranchEdges,
       removeUsedVarInNodes,
       resource,
+      runInUndoGroup,
       setOpenInlineAgentPanelNodeId,
     ],
   )

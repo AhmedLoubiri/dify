@@ -2,7 +2,7 @@ import type { TemplateTransformNodeType } from '../types'
 import type { Variable } from '@/app/components/workflow/types'
 import { waitFor } from '@testing-library/react'
 import { BlockEnum, VarType } from '@/app/components/workflow/types'
-import { renderNodeConfig } from '../../__tests__/render-node-config'
+import { renderCollaborativeNodeConfig, renderNodeConfig } from '../../__tests__/render-node-config'
 import useConfig from '../use-config'
 
 const createVariable = (overrides: Partial<Variable> = {}): Variable => ({
@@ -29,15 +29,24 @@ describe('template-transform/use-config', () => {
       template: '{{ default_input }}',
       variables: [createVariable({ variable: 'default_input' })],
     })
-    const { result } = renderNodeConfig(useConfig, createData({ template: '', variables: [] }), {
-      initialStoreState: { nodesDefaultConfigs: { [BlockEnum.TemplateTransform]: defaults } },
-    })
+    const { result, manager } = await renderCollaborativeNodeConfig(
+      useConfig,
+      createData({ template: '', variables: [] }),
+      {
+        initialStoreState: { nodesDefaultConfigs: { [BlockEnum.TemplateTransform]: defaults } },
+      },
+    )
     await waitFor(() =>
       expect(result.current.flow.getNode('node')?.data).toMatchObject({
         template: defaults.template,
         variables: defaults.variables,
       }),
     )
+    expect(manager.getNodes()[0]?.data).toMatchObject({
+      template: defaults.template,
+      variables: defaults.variables,
+    })
+    expect(manager.canUndo()).toBe(false)
   })
   it('accepts scalar and collection values but rejects files for interpolation', () => {
     const { result } = renderNodeConfig(useConfig, createData())

@@ -728,6 +728,58 @@ describe('EnvPanel container', () => {
     ])
   })
 
+  it.each(['rename', 'delete'] as const)(
+    'syncs environment variable %s to another replica without an undo entry',
+    async (action) => {
+      const user = userEvent.setup()
+      const env = createEnv({ value_type: 'string', value: 'sample' })
+      const nodes = [
+        createCodeNode('consumer', [{ variable: 'key', value_selector: ['env', env.name] }]),
+      ]
+      const remote = await createRemoteCollaboration(nodes)
+      const version = remote.server.oplogVersion()
+      const local = registerCollaborationTransport('app-1', remote.server)
+      const { getNodes } = renderPanel({
+        collaboration: true,
+        nodes,
+        initialStoreState: { environmentVariables: [env], envSecrets: {} },
+      })
+      mockFetchWorkflowDraft.mockImplementation(async () => ({
+        environment_variables:
+          mockUpdateEnvironmentVariables.mock.calls[0]![0].environmentVariables,
+      }))
+      await waitFor(() => expect(mockConnectSocket).toHaveBeenCalledWith('app-1'))
+      admit(local, remote.server)
+      await waitFor(() => expect(collaborationManager.isConnected()).toBe(true))
+
+      if (action === 'rename') {
+        await openEditVariable(user, env.name)
+        await setTextField('workflow.env.modal.name', 'renamed_key', user)
+        await saveForm(user)
+      } else {
+        await user.click(
+          screen.getByRole('button', { name: `common.operation.delete ${env.name}` }),
+        )
+        await user.click(screen.getByRole('button', { name: 'common.operation.confirm' }))
+      }
+      await waitFor(() => expect(mockUpdateEnvironmentVariables).toHaveBeenCalledOnce())
+      await act(async () => collaborationManager.waitForDraftWrites('app-1'))
+
+      remote.receive('graph_update', {
+        epoch: 1,
+        seq: 1,
+        delta: remote.server.export({ mode: 'update', from: version }),
+      })
+      const variables = [
+        { variable: 'key', value_selector: action === 'rename' ? ['env', 'renamed_key'] : [] },
+      ]
+      expect(getNodes()[0]?.data.variables).toEqual(variables)
+      await waitFor(() => expect(remote.nodes()[0]).toMatchObject({ data: { variables } }))
+      expect(collaborationManager.canUndo()).toBe(false)
+      expect(remote.manager.canUndo()).toBe(false)
+    },
+  )
+
   it('converts edited plain variables into masked secrets', async () => {
     const user = userEvent.setup()
     const env = createEnv({ value_type: 'string', value: 'plain-text' })
@@ -886,6 +938,7 @@ describe('EnvPanel container', () => {
     expect(readyToRun).toHaveBeenCalledOnce()
     expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
     expect(getNodes()[0]?.data.model).toMatchObject({ provider: 'new-provider', name: 'new-model' })
+    expect(collaborationManager.canUndo()).toBe(false)
     expect(local.emit).toHaveBeenCalledWith(
       'collaboration_event',
       expect.objectContaining({ type: 'vars_and_features_update' }),
@@ -1018,6 +1071,7 @@ describe('EnvPanel container', () => {
     )
     await waitFor(() => expect(notifyError).toHaveBeenCalledExactlyOnceWith(message))
     expect(getNodes()[0]?.data).toEqual(llmNode.data)
+    expect(collaborationManager.canUndo()).toBe(false)
     expect(mockDoSyncWorkflowDraft).not.toHaveBeenCalled()
   })
 

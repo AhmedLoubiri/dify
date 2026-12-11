@@ -16,6 +16,7 @@ import useAvailableVarList from '@/app/components/workflow/nodes/_base/hooks/use
 import useNodeCrud from '@/app/components/workflow/nodes/_base/hooks/use-node-crud'
 import { useEdgesInteractions } from '../../hooks/use-edges-interactions'
 import { useNodesReadOnly } from '../../hooks/use-workflow'
+import { useRunInUndoGroup } from '../../hooks/use-workflow-history'
 import {
   addCase,
   addCondition,
@@ -38,6 +39,7 @@ const useConfig = (id: string, payload: IfElseNodeType) => {
   const updateNodeInternals = useUpdateNodeInternals()
   const { nodesReadOnly: readOnly } = useNodesReadOnly()
   const { handleEdgeDeleteByDeleteBranch } = useEdgesInteractions()
+  const runInUndoGroup = useRunInUndoGroup()
   const { inputs, setInputs } = useNodeCrud<IfElseNodeType>(id, payload)
   const inputsRef = useRef(inputs)
   const handleInputsChange = useCallback(
@@ -81,10 +83,12 @@ const useConfig = (id: string, payload: IfElseNodeType) => {
 
   const handleRemoveCase = useCallback(
     (caseId: string) => {
-      handleEdgeDeleteByDeleteBranch(id, caseId)
-      handleInputsChange(removeCase(inputsRef.current, caseId))
+      runInUndoGroup(() => {
+        handleEdgeDeleteByDeleteBranch(id, caseId)
+        handleInputsChange(removeCase(inputsRef.current, caseId))
+      })
     },
-    [handleEdgeDeleteByDeleteBranch, handleInputsChange, id],
+    [handleEdgeDeleteByDeleteBranch, handleInputsChange, id, runInUndoGroup],
   )
 
   const handleSortCase = useCallback(

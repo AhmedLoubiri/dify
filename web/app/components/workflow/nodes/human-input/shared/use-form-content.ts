@@ -2,12 +2,14 @@ import type { FormInputItem, HumanInputSharedNodeType } from './types'
 import { produce } from 'immer'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useWorkflow } from '@/app/components/workflow/hooks/use-workflow'
+import { useRunInUndoGroup } from '@/app/components/workflow/hooks/use-workflow-history'
 import useNodeCrud from '../../_base/hooks/use-node-crud'
 
 const useHumanInputFormContent = <T extends HumanInputSharedNodeType>(id: string, payload: T) => {
   const [editorKey, setEditorKey] = useState(0)
   const { inputs, setInputs } = useNodeCrud<T>(id, payload)
   const { handleOutVarRenameChange } = useWorkflow()
+  const runInUndoGroup = useRunInUndoGroup()
   const inputsRef = useRef(inputs)
 
   useLayoutEffect(() => {
@@ -57,13 +59,14 @@ const useHumanInputFormContent = <T extends HumanInputSharedNodeType>(id: string
         )
           draft.inputs = [...draft.inputs, payload]
       })
-      setInputs(newInputs)
+      runInUndoGroup(() => {
+        setInputs(newInputs)
+        if (oldName !== payload.output_variable_name)
+          handleOutVarRenameChange(id, [id, oldName], [id, payload.output_variable_name])
+      })
       setEditorKey((editorKey) => editorKey + 1)
-
-      if (oldName !== payload.output_variable_name)
-        handleOutVarRenameChange(id, [id, oldName], [id, payload.output_variable_name])
     },
-    [handleOutVarRenameChange, id, setInputs],
+    [handleOutVarRenameChange, id, runInUndoGroup, setInputs],
   )
 
   const handleFormInputItemRemove = useCallback(

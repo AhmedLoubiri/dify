@@ -12,6 +12,7 @@ import { ReactSortable } from 'react-sortablejs'
 import { v4 as uuid4 } from 'uuid'
 import { useKeyboardSortable } from '@/app/components/base/keyboard-sortable/use-keyboard-sortable'
 import { useEdgesInteractions } from '../../../../hooks/use-edges-interactions'
+import { useRunInUndoGroup } from '../../../../hooks/use-workflow-history'
 import AddButton from '../add-button'
 import {
   Collapse,
@@ -64,6 +65,7 @@ const ClassList = ({
   const labelPrefixId = useId()
   const { t } = useTranslation(['workflow', 'workflowModels'])
   const { handleEdgeDeleteByDeleteBranch } = useEdgesInteractions()
+  const runInUndoGroup = useRunInUndoGroup()
   const [collapsed, setCollapsed] = useState(false)
   const [storedRenameHintDismissed, setIsRenameHintDismissed] = useInlineLabelHintDismissed()
   const isRenameHintDismissed = storedRenameHintDismissed ?? false
@@ -102,11 +104,13 @@ const ClassList = ({
         const newList = produce(list, (draft) => {
           draft.splice(index, 1)
         })
-        onChange(newList)
-        handleEdgeDeleteByDeleteBranch(nodeId, list[index]!.id)
+        runInUndoGroup(() => {
+          onChange(newList)
+          handleEdgeDeleteByDeleteBranch(nodeId, list[index]!.id)
+        })
       }
     },
-    [list, minItems, onChange, onRemove, handleEdgeDeleteByDeleteBranch, nodeId],
+    [list, minItems, onChange, onRemove, handleEdgeDeleteByDeleteBranch, nodeId, runInUndoGroup],
   )
 
   const keyboardSort = useKeyboardSortable({

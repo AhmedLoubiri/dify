@@ -2,9 +2,10 @@ import type { ContextMenuActions } from '@langgenius/dify-ui/context-menu'
 import type { ReactNode } from 'react'
 import type { AvailableNodesMetaData } from '../../hooks-store/store'
 import { ContextMenu, ContextMenuTrigger } from '@langgenius/dify-ui/context-menu'
+import * as browserLoro from 'loro-crdt/browser'
 import { NuqsTestingAdapter } from 'nuqs/adapters/testing'
-import { useMemo, useRef } from 'react'
-import ReactFlow, { ReactFlowProvider } from 'reactflow'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import ReactFlow, { ReactFlowProvider, useStoreApi } from 'reactflow'
 import { page, userEvent } from 'vite-plus/test/browser'
 import { render } from 'vitest-browser-react'
 import { consoleQuery } from '@/service/console'
@@ -13,7 +14,9 @@ import { createConsoleQueryWrapper } from '@/test/console/query-data'
 import { seedToolProviders } from '@/test/console/tool-providers'
 import { createAppDetailFixture } from '@/test/fixtures/app'
 import { createTestNavigation } from '@/test/next-navigation'
+import { connectCollaborativeCanvas } from '../../__tests__/collaborative-canvas'
 import { createEdge, createNode } from '../../__tests__/fixtures'
+import { collaborationManager } from '../../collaboration/core/collaboration-manager'
 import { EditorResourceScope } from '../../editor-resource/provider'
 import { HooksStoreContextProvider } from '../../hooks-store/provider'
 import { useWorkflowNodeCatalog } from '../../node-catalog'
@@ -25,6 +28,9 @@ import { parseWorkflowClipboardText } from '../../utils/clipboard'
 import { useNodesInteractions } from '../use-nodes-interactions'
 import { useSelectionInteractions } from '../use-selection-interactions'
 import 'reactflow/dist/style.css'
+
+vi.mock('loro-crdt', () => browserLoro)
+vi.mock('../../collaboration/core/websocket-manager', { spy: true })
 
 const nodes = [
   createNode({
@@ -61,10 +67,18 @@ function CatalogHooksStore({ children }: { children: ReactNode }) {
     </HooksStoreContextProvider>
   )
 }
-function SelectionCanvas() {
+function SelectionCanvas({
+  onCanvasReady,
+  collaborative,
+}: {
+  onCanvasReady: (canvas: ReturnType<typeof useStoreApi>) => void
+  collaborative: boolean
+}) {
+  const canvas = useStoreApi()
+  useLayoutEffect(() => onCanvasReady(canvas), [onCanvasReady, canvas])
   const menuRef = useRef<ContextMenuActions>(null)
   const selection = useSelectionInteractions()
-  const { handleNodesCopy } = useNodesInteractions()
+  const { handleNodesCopy, handleNodesDelete, handleHistoryBack } = useNodesInteractions()
   return (
     <>
       <button type="button" onClick={() => handleNodesCopy()}>
@@ -73,11 +87,21 @@ function SelectionCanvas() {
       <button type="button" onClick={selection.handleSelectionCancel}>
         Cancel selection
       </button>
+      {collaborative && (
+        <>
+          <button type="button" onClick={handleNodesDelete}>
+            Delete selection
+          </button>
+          <button type="button" onClick={handleHistoryBack}>
+            Undo canvas change
+          </button>
+        </>
+      )}
       <ContextMenu actionsRef={menuRef}>
         <ContextMenuTrigger render={<div style={{ width: 900, height: 550 }} />}>
           <ReactFlow
-            defaultNodes={nodes}
-            defaultEdges={edges}
+            nodes={nodes}
+            edges={edges}
             role="region"
             aria-label="Workflow selection"
             selectionOnDrag
@@ -86,6 +110,8 @@ function SelectionCanvas() {
             onSelectionStart={selection.handleSelectionStart}
             onSelectionChange={selection.handleSelectionChange}
             onSelectionDrag={selection.handleSelectionDrag}
+            onSelectionDragStart={selection.handleSelectionDragStart}
+            onSelectionDragStop={selection.handleSelectionDragStop}
             onSelectionContextMenu={selection.handleSelectionContextMenu}
           />
         </ContextMenuTrigger>
@@ -95,7 +121,7 @@ function SelectionCanvas() {
   )
 }
 
-async function setup() {
+async function setup(collaborative = false) {
   await page.viewport(1100, 750)
   const { queryClient, wrapper: Wrapper } = createConsoleQueryWrapper({
     workspacePermissionKeys: [],
@@ -114,9 +140,19 @@ async function setup() {
     createAppDetailFixture({ mode: 'workflow' }),
   )
   queryClient.setQueryData(consoleQuery.spec.schemaDefinitions.get.queryKey(), [])
+  const appInput = { input: { params: { app_id: 'app-1' } } }
+  queryClient.setQueryData(
+    consoleQuery.apps.byAppId.workflows.draft.conversationVariables.get.queryKey(appInput),
+    { items: [] },
+  )
+  queryClient.setQueryData(
+    consoleQuery.apps.byAppId.workflows.draft.systemVariables.get.queryKey(appInput),
+    { items: [] },
+  )
   // boundary: the system clipboard is shared by spec files running in parallel, so the written payload is captured at the API.
   const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   const { NavigationProvider } = createTestNavigation({ url: '/app/app-1/workflow' })
+  let canvas: ReturnType<typeof useStoreApi> | undefined
   const screen = await render(
     <NavigationProvider>
       <NuqsTestingAdapter>
@@ -124,7 +160,7 @@ async function setup() {
           <EditorResourceScope
             resource={{
               kind: 'app',
-              collaborationEnabled: false,
+              collaborationEnabled: collaborative,
               appId: 'app-1',
               mode: 'workflow',
             }}
@@ -132,7 +168,12 @@ async function setup() {
             <WorkflowContext value={createWorkflowStore({})}>
               <ReactFlowProvider>
                 <CatalogHooksStore>
-                  <SelectionCanvas />
+                  <SelectionCanvas
+                    onCanvasReady={(store) => {
+                      canvas = store
+                    }}
+                    collaborative={collaborative}
+                  />
                 </CatalogHooksStore>
               </ReactFlowProvider>
             </WorkflowContext>
@@ -141,6 +182,7 @@ async function setup() {
       </NuqsTestingAdapter>
     </NavigationProvider>,
   )
+  if (collaborative) await connectCollaborativeCanvas(canvas!)
   return { screen, write }
 }
 afterEach(() => vi.restoreAllMocks())
@@ -194,4 +236,44 @@ it('copies only the boxed nodes and connecting edge, moves the group, and clears
   await screen.getByRole('button', { name: 'Cancel selection' }).click()
   await screen.getByRole('button', { name: 'Copy selection' }).click()
   expect(write).toHaveBeenCalledTimes(2)
+})
+
+it('undoes a native group drag and batch deletion one action at a time', async () => {
+  const { screen } = await setup(true)
+  const canvas = screen.getByRole('region', { name: 'Workflow selection' })
+  const first = screen.getByRole('button', { name: 'First' })
+  const second = screen.getByRole('button', { name: 'Second' })
+  const undo = screen.getByRole('button', { name: 'Undo canvas change' })
+  await expect.element(first).toBeVisible()
+  await expect.element(second).toBeVisible()
+  const positions = () =>
+    [first, second].map((node) => {
+      const { x, y } = node.element().getBoundingClientRect()
+      return { x, y }
+    })
+  const before = positions()
+  await userEvent.dragAndDrop(canvas, canvas, {
+    sourcePosition: { x: 60, y: 60 },
+    targetPosition: { x: 500, y: 280 },
+    steps: 8,
+  })
+  await userEvent.dragAndDrop(canvas, canvas, {
+    sourcePosition: { x: 260, y: 170 },
+    targetPosition: { x: 310, y: 210 },
+    steps: 8,
+  })
+  await expect.poll(() => positions()[0]!.x - before[0]!.x).toBeCloseTo(50, 0)
+  await undo.click()
+  await expect.poll(positions).toEqual(before)
+  expect(collaborationManager.canUndo()).toBe(false)
+
+  await screen.getByRole('button', { name: 'Delete selection' }).click()
+  await expect.element(first).not.toBeInTheDocument()
+  await expect.element(second).not.toBeInTheDocument()
+  expect(collaborationManager.getEdges()).toEqual([])
+  await undo.click()
+  await expect.element(first).toBeVisible()
+  await expect.element(second).toBeVisible()
+  expect(collaborationManager.getEdges().map(({ id }) => id)).toEqual(['between'])
+  expect(collaborationManager.canUndo()).toBe(false)
 })

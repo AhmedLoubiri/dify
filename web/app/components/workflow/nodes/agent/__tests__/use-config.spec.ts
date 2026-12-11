@@ -4,7 +4,7 @@ import { act, waitFor } from '@testing-library/react'
 import { renderEditorHook as renderHook } from '@/app/components/workflow/editor-resource/__tests__/render'
 import { VarKindType } from '@/app/components/workflow/nodes/_base/types'
 import { BlockEnum } from '@/app/components/workflow/types'
-import { renderNodeConfig } from '../../__tests__/render-node-config'
+import { renderCollaborativeNodeConfig, renderNodeConfig } from '../../__tests__/render-node-config'
 import useConfig, { useStrategyInfo } from '../use-config'
 import { createProvider, createStrategy } from './strategy-fixture'
 
@@ -138,9 +138,9 @@ describe('agent strategy query and configuration', () => {
         unrecognized: { type: VarKindType.constant, value: { untouched: true } },
       },
     })
-    const { result } = renderNodeConfig(useConfig, inputs, {
+    const { result, manager } = await renderCollaborativeNodeConfig(useConfig, inputs, {
       nodeId: 'agent',
-      resource: { kind: 'app', appId: 'app-1', mode: 'advanced-chat' },
+      mode: 'advanced-chat',
     })
     await waitFor(() =>
       expect(result.current.flow.getNode('agent')?.data).toEqual(
@@ -162,6 +162,8 @@ describe('agent strategy query and configuration', () => {
       ),
     )
     expect(inputs.agent_parameters?.tools?.value).toEqual([legacyTool])
+    expect(manager.getNodes()[0]?.data).toMatchObject({ tool_node_version: '2' })
+    expect(manager.canUndo()).toBe(false)
   })
 
   it('keeps JSON Schema boolean outputs and displays unknown or empty types', () => {

@@ -239,7 +239,7 @@ const useEnvPanelActions = ({
 
         return node
       })
-      setNodes(nextNodes)
+      setNodes(nextNodes, true, { origin: 'sys:sync' })
       setControlPromptEditorRerenderKey(Date.now())
       const previousNodesById = new Map(nodes.map((node) => [node.id, node]))
       const changedNodesById = new Map(nextNodes.map((node) => [node.id, node]))
@@ -261,7 +261,7 @@ const useEnvPanelActions = ({
           hasRestoredNode = true
           return { ...node, data: restoredData }
         })
-        if (hasRestoredNode) setLatestNodes(restoredNodes)
+        if (hasRestoredNode) setLatestNodes(restoredNodes, true, { origin: 'sys:sync' })
       }
     },
     [collaborativeWorkflow, getAffectedNodes, setControlPromptEditorRerenderKey],
@@ -339,7 +339,7 @@ const useEnvPanelActions = ({
         })
         if (!hasReconciledNode) return undefined
 
-        setNodes(nextNodes)
+        setNodes(nextNodes, true, { origin: 'sys:sync' })
         setControlPromptEditorRerenderKey(Date.now())
         const previousNodesById = new Map(nodes.map((node) => [node.id, node]))
         const changedNodesById = new Map(nextNodes.map((node) => [node.id, node]))
@@ -361,7 +361,7 @@ const useEnvPanelActions = ({
             hasRestoredNode = true
             return { ...node, data: restoredData }
           })
-          if (hasRestoredNode) setLatestNodes(restoredNodes)
+          if (hasRestoredNode) setLatestNodes(restoredNodes, true, { origin: 'sys:sync' })
         }
       }
     },
@@ -533,7 +533,7 @@ const EnvPanel = () => {
       const queuedOperation = saveOperationQueueRef.current.then(runOperation, runOperation)
       saveOperationQueueRef.current = queuedOperation.catch(() => undefined)
       if (isServerDraft && !workflowStore.getState().localDraftFallbackActive)
-        collaborationManager.trackEnvironmentSave(queuedOperation)
+        collaborationManager.trackDraftResourceSave(queuedOperation)
       return queuedOperation
     },
     [

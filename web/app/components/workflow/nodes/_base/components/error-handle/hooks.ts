@@ -3,6 +3,7 @@ import type { CommonNodeType } from '@/app/components/workflow/types'
 import { useCallback, useMemo, useState } from 'react'
 import { useEdgesInteractions } from '../../../../hooks/use-edges-interactions'
 import { useNodeDataUpdate } from '../../../../hooks/use-node-data-update'
+import { useRunInUndoGroup } from '../../../../hooks/use-workflow-history'
 import { ErrorHandleTypeEnum } from './types'
 import { getDefaultValue } from './utils'
 
@@ -62,47 +63,27 @@ export const useErrorHandle = (id: string, data: CommonNodeType) => {
   const [collapsed, setCollapsed] = useState(initCollapsed)
   const { handleNodeDataUpdateWithSyncDraft } = useNodeDataUpdate()
   const { handleEdgeDeleteByDeleteBranch } = useEdgesInteractions()
+  const runInUndoGroup = useRunInUndoGroup()
 
   const handleErrorHandleTypeChange = useCallback(
     (value: ErrorHandleTypeEnum, data: CommonNodeType) => {
       if (data.error_strategy === value) return
 
-      if (value === ErrorHandleTypeEnum.none) {
+      runInUndoGroup(() => {
         handleNodeDataUpdateWithSyncDraft({
           id,
           data: {
-            error_strategy: undefined,
-            default_value: undefined,
+            error_strategy: value === ErrorHandleTypeEnum.none ? undefined : value,
+            default_value:
+              value === ErrorHandleTypeEnum.defaultValue ? getDefaultValue(data) : undefined,
           },
         })
-        setCollapsed(true)
-        handleEdgeDeleteByDeleteBranch(id, ErrorHandleTypeEnum.failBranch)
-      }
-
-      if (value === ErrorHandleTypeEnum.failBranch) {
-        handleNodeDataUpdateWithSyncDraft({
-          id,
-          data: {
-            error_strategy: value,
-            default_value: undefined,
-          },
-        })
-        setCollapsed(false)
-      }
-
-      if (value === ErrorHandleTypeEnum.defaultValue) {
-        handleNodeDataUpdateWithSyncDraft({
-          id,
-          data: {
-            error_strategy: value,
-            default_value: getDefaultValue(data),
-          },
-        })
-        setCollapsed(false)
-        handleEdgeDeleteByDeleteBranch(id, ErrorHandleTypeEnum.failBranch)
-      }
+        if (value !== ErrorHandleTypeEnum.failBranch)
+          handleEdgeDeleteByDeleteBranch(id, ErrorHandleTypeEnum.failBranch)
+      })
+      setCollapsed(value === ErrorHandleTypeEnum.none)
     },
-    [id, handleNodeDataUpdateWithSyncDraft, handleEdgeDeleteByDeleteBranch],
+    [id, handleNodeDataUpdateWithSyncDraft, handleEdgeDeleteByDeleteBranch, runInUndoGroup],
   )
 
   return {

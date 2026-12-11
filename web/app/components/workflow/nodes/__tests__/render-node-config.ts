@@ -6,6 +6,10 @@ import { useNodes, useReactFlow } from 'reactflow'
 import { consoleQuery } from '@/service/console'
 import { createConsoleQueryWrapper } from '@/test/console/query-data'
 import { seedToolProviders } from '@/test/console/tool-providers'
+import {
+  collaborativeResource,
+  connectCollaborativeGraph,
+} from '../../__tests__/collaborative-canvas'
 import { createNode } from '../../__tests__/fixtures'
 import { renderWorkflowFlowComponent } from '../../__tests__/workflow-test-env'
 
@@ -64,5 +68,27 @@ export const renderNodeConfig = <T extends CommonNodeType, R>(
         return current
       },
     },
+  }
+}
+
+export async function renderCollaborativeNodeConfig<T extends CommonNodeType, R>(
+  useConfig: (id: string, data: T) => R,
+  payload: T,
+  {
+    mode = 'workflow',
+    nodeId = 'node',
+    nodes = [createNode({ id: nodeId, data: payload })],
+    ...options
+  }: Omit<Options, 'resource'> & { mode?: 'workflow' | 'advanced-chat' } = {},
+) {
+  const { manager } = await connectCollaborativeGraph(nodes, options.edges)
+  return {
+    ...renderNodeConfig(useConfig, payload, {
+      ...options,
+      nodeId,
+      nodes,
+      resource: { ...collaborativeResource, mode },
+    }),
+    manager,
   }
 }

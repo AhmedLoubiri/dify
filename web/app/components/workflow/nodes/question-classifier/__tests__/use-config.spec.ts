@@ -9,6 +9,7 @@ import { BlockEnum } from '@/app/components/workflow/types'
 import { consoleQuery } from '@/service/console'
 import { createConsoleQueryWrapper } from '@/test/console/query-data'
 import { seedToolProviders } from '@/test/console/tool-providers'
+import { renderCollaborativeNodeConfig } from '../../__tests__/render-node-config'
 import useConfig from '../use-config'
 
 // Model capabilities are external catalog data; node updates and vision reconciliation stay real.
@@ -91,6 +92,25 @@ it('keeps the selected model after real vision reconciliation disables unsupport
   expect(result.current.flow.getNode('classifier')?.data.model).toEqual(
     expect.objectContaining({ provider: 'openai', name: 'text-model', mode: 'chat' }),
   )
+})
+
+it('hydrates the chat query selector in the shared draft without creating undo history', async () => {
+  const payload = createPayload({ query_variable_selector: [] })
+  const { manager } = await renderCollaborativeNodeConfig(useConfig, payload, {
+    mode: 'advanced-chat',
+    nodes: [
+      createNode({ id: 'start', data: { type: BlockEnum.Start, variables: [] } }),
+      createNode({ id: 'node', data: payload }),
+    ],
+    edges: [createEdge({ source: 'start', target: 'node' })],
+    initialStoreState: { nodesDefaultConfigs: { [BlockEnum.QuestionClassifier]: createPayload() } },
+  })
+  await waitFor(() =>
+    expect(manager.getNodes().find(({ id }) => id === 'node')?.data).toMatchObject({
+      query_variable_selector: ['start', 'sys.query'],
+    }),
+  )
+  expect(manager.canUndo()).toBe(false)
 })
 
 it('persists consecutive model, completion and class edits without losing earlier changes', async () => {

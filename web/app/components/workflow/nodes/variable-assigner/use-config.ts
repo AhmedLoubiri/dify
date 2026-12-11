@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from 'react'
 import useNodeCrud from '@/app/components/workflow/nodes/_base/hooks/use-node-crud'
 import useInspectVarsCrud from '../../hooks/use-inspect-vars-crud'
 import { useNodesReadOnly, useWorkflow } from '../../hooks/use-workflow'
+import { useRunInUndoGroup } from '../../hooks/use-workflow-history'
 import { useGetAvailableVars } from './hooks'
 import {
   addGroup,
@@ -20,6 +21,7 @@ const useConfig = (id: string, payload: VariableAssignerNodeType) => {
   const { deleteNodeInspectorVars, renameInspectVarName } = useInspectVarsCrud()
   const { nodesReadOnly: readOnly } = useNodesReadOnly()
   const { handleOutVarRenameChange, isVarUsedInNodes, removeUsedVarInNodes } = useWorkflow()
+  const runInUndoGroup = useRunInUndoGroup()
 
   const { inputs, setInputs } = useNodeCrud<VariableAssignerNodeType>(id, payload)
   const isEnableGroup = !!inputs.advanced_settings?.group_enabled
@@ -73,30 +75,43 @@ const useConfig = (id: string, payload: VariableAssignerNodeType) => {
     (enabled: boolean) => {
       const groups = inputs.advanced_settings?.groups ?? []
 
-      if (enabled && groups.length === 0) {
-        handleOutVarRenameChange(id, [id, 'output'], [id, 'Group1', 'output'])
-      }
-
-      if (!enabled && groups.length > 0) {
-        if (groups.length > 1) {
-          const useVars = groups.filter(
-            (item, index) => index > 0 && isVarUsedInNodes([id, item.group_name, 'output']),
-          )
-          if (useVars.length > 0) {
-            setIsShowRemoveVarConfirm(true)
-            setRemovedVars(useVars.map((item) => [id, item.group_name, 'output']))
-            setRemoveType('enableChanged')
-            return
-          }
+      if (!enabled) {
+        const usedGroups = groups
+          .slice(1)
+          .filter((item) => isVarUsedInNodes([id, item.group_name, 'output']))
+        if (usedGroups.length > 0) {
+          setIsShowRemoveVarConfirm(true)
+          setRemovedVars(usedGroups.map((item) => [id, item.group_name, 'output']))
+          setRemoveType('enableChanged')
+          return
         }
-
-        handleOutVarRenameChange(id, [id, groups[0]!.group_name, 'output'], [id, 'output'])
       }
 
-      setInputs(toggleGroupEnabled({ inputs, enabled }))
+      runInUndoGroup(() => {
+        const nextInputs = toggleGroupEnabled({ inputs, enabled })
+        const firstGroup = nextInputs.advanced_settings?.groups[0]
+        if (firstGroup) {
+          const rootOutput = [id, 'output']
+          const groupOutput = [id, firstGroup.group_name, 'output']
+          handleOutVarRenameChange(
+            id,
+            enabled ? rootOutput : groupOutput,
+            enabled ? groupOutput : rootOutput,
+          )
+        }
+        setInputs(nextInputs)
+      })
       deleteNodeInspectorVars(id)
     },
-    [deleteNodeInspectorVars, handleOutVarRenameChange, id, inputs, isVarUsedInNodes, setInputs],
+    [
+      deleteNodeInspectorVars,
+      handleOutVarRenameChange,
+      id,
+      inputs,
+      isVarUsedInNodes,
+      runInUndoGroup,
+      setInputs,
+    ],
   )
 
   const handleAddGroup = useCallback(() => {
@@ -128,27 +143,48 @@ const useConfig = (id: string, payload: VariableAssignerNodeType) => {
         if (index < 0) return
 
         const oldName = groups[index]!.group_name
-        handleOutVarRenameChange(id, [id, oldName, 'output'], [id, name, 'output'])
-        setInputs(renameGroup(inputs, groupId, name))
+        runInUndoGroup(() => {
+          handleOutVarRenameChange(id, [id, oldName, 'output'], [id, name, 'output'])
+          setInputs(renameGroup(inputs, groupId, name))
+        })
         if (!(id in oldNameRef.current)) oldNameRef.current[id] = oldName
         renameInspectNameWithDebounce(id, name)
       }
     },
-    [handleOutVarRenameChange, id, inputs, renameInspectNameWithDebounce, setInputs],
+    [
+      handleOutVarRenameChange,
+      id,
+      inputs,
+      renameInspectNameWithDebounce,
+      runInUndoGroup,
+      setInputs,
+    ],
   )
 
   const onRemoveVarConfirm = useCallback(() => {
-    removedVars.forEach((v) => {
-      removeUsedVarInNodes(v)
+    runInUndoGroup(() => {
+      removedVars.forEach((v) => removeUsedVarInNodes(v))
+      if (removeType === 'group') {
+        if (removedGroupIndex >= 0) setInputs(removeGroupByIndex(inputs, removedGroupIndex))
+      } else {
+        const firstGroup = inputs.advanced_settings?.groups[0]
+        if (firstGroup)
+          handleOutVarRenameChange(id, [id, firstGroup.group_name, 'output'], [id, 'output'])
+        setInputs(toggleGroupEnabled({ inputs, enabled: false }))
+      }
     })
     setIsShowRemoveVarConfirm(false)
-    if (removeType === 'group') {
-      if (removedGroupIndex >= 0) setInputs(removeGroupByIndex(inputs, removedGroupIndex))
-    } else {
-      // removeType === 'enableChanged' to enabled
-      setInputs(toggleGroupEnabled({ inputs, enabled: false }))
-    }
-  }, [removedVars, removeType, removeUsedVarInNodes, inputs, setInputs, removedGroupIndex])
+  }, [
+    removedVars,
+    removeType,
+    removeUsedVarInNodes,
+    inputs,
+    setInputs,
+    removedGroupIndex,
+    runInUndoGroup,
+    handleOutVarRenameChange,
+    id,
+  ])
 
   return {
     readOnly,

@@ -19,12 +19,23 @@ export const useNodeDataUpdate = () => {
   const handleNodeDataUpdate = useCallback(
     ({ id, data }: NodeDataUpdatePayload, options?: GraphMutationOptions) => {
       const { nodes, setNodes } = collaborativeWorkflow.getState()
-      const newNodes = produce(nodes, (draft) => {
-        const currentNode = draft.find((node) => node.id === id)!
+      const index = nodes.findIndex((node) => node.id === id)
+      if (index < 0) return
 
-        if (currentNode) currentNode.data = { ...currentNode.data, ...data }
+      const previousData: Record<string, unknown> = nodes[index]!.data
+      const changedKeys = Object.keys(data).filter(
+        (key) => !Object.is(data[key], previousData[key]),
+      )
+      if (changedKeys.length === 0) return
+
+      const newNodes = produce(nodes, (draft) => {
+        const currentNode = draft[index]!
+        currentNode.data = { ...currentNode.data, ...data }
       })
-      setNodes(newNodes, true, options)
+      setNodes(newNodes, true, {
+        undoGroupKey: `node-data:${JSON.stringify([id, ...changedKeys.sort()])}`,
+        ...options,
+      })
     },
     [collaborativeWorkflow],
   )
