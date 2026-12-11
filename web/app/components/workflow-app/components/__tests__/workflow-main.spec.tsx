@@ -17,6 +17,7 @@ import {
 } from '@/app/components/workflow/collaboration/core/__tests__/test-collaboration-session'
 import { createSocket } from '@/app/components/workflow/collaboration/core/__tests__/test-socket'
 import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
+import { localWorkflowCrdtStorage } from '@/app/components/workflow/collaboration/core/local-crdt-storage'
 import * as websocketManager from '@/app/components/workflow/collaboration/core/websocket-manager'
 import { DSL_EXPORT_CHECK } from '@/app/components/workflow/constants'
 import { ChatVarType } from '@/app/components/workflow/panel/chat-variable-panel/type'
@@ -40,6 +41,7 @@ import { captureDownloads } from '@/test/download'
 import { createAppDetailFixture } from '@/test/fixtures/app'
 import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
 import { AppACLPermission } from '@/utils/permission'
+import { loadYaml } from '@/utils/yaml'
 import { createWorkflowSlice } from '../../store/workflow/workflow-slice'
 import WorkflowMain from '../workflow-main'
 
@@ -87,6 +89,7 @@ vi.mock('@/service/console', async (importOriginal) => {
       'apps.byAppId.workflow.comments.get': async () => ({ data: [] }),
     }),
     consoleClient: withConsoleClientResponses(actual.consoleClient, {
+      'apps.byAppId.export.get': api.exportDSL,
       'apps.byAppId.workflows.draft.post': api.saveDraft,
       'apps.byAppId.workflows.draft.variables.get': async () => ({ items: [], total: 0 }),
     }),
@@ -538,7 +541,12 @@ it('updates the draft revision from the room and shows a local placeholder after
     transport.acknowledge('user_connect', { msg: 'connected' })
     transport.receive('draft_saved', { epoch: 1, seq: 3, hash: 'saved', updatedAt: 123 })
   })
-  expect(store.getState()).toMatchObject({ syncWorkflowDraftHash: 'saved', draftUpdatedAt: 123000 })
+  await waitFor(() => {
+    expect(store.getState()).toMatchObject({
+      syncWorkflowDraftHash: 'saved',
+      draftUpdatedAt: 123000,
+    })
+  })
 
   api.fetchDraft.mockResolvedValue(
     draft({
@@ -558,6 +566,84 @@ it('updates the draft revision from the room and shows a local placeholder after
   expect(await screen.findByText('workflow.blocks.start-placeholder')).toBeInTheDocument()
   expect(store.getState()).toMatchObject({ syncWorkflowDraftHash: 'reset', draftUpdatedAt: 125000 })
   expect(api.saveDraft).not.toHaveBeenCalled()
+})
+
+it('warns about memory-only editing and exports a conflict backup before adopting the cloud version', async () => {
+  const user = userEvent.setup()
+  const downloads = captureDownloads()
+  const transport = useRealCollaborationTransport()
+  const storageError = new DOMException('Storage denied', 'SecurityError')
+  vi.spyOn(localWorkflowCrdtStorage, 'readDoc').mockRejectedValue(storageError)
+  vi.spyOn(localWorkflowCrdtStorage, 'replaceSnapshot').mockRejectedValue(storageError)
+  api.exportDSL.mockResolvedValue({
+    data: `kind: app
+version: 0.7.0
+app: {mode: workflow}
+workflow: {features: {}, graph: {}}`,
+  })
+  await renderMain()
+  await waitFor(() => expect(socketIo).toHaveBeenCalled())
+  const server = createServerDoc(initialNodes)
+  act(() => {
+    transport.receive('connect')
+    transport.receive('graph_sync', graphSync(server))
+    transport.acknowledge('user_connect', { msg: 'connected' })
+  })
+  expect(
+    await screen.findByText('workflow.collaboration.localPersistenceUnavailable'),
+  ).toBeVisible()
+
+  const local = { ...initialNodes[0]!, data: { ...initialNodes[0]!.data, title: 'Edited offline' } }
+  act(() => {
+    transport.receive('disconnect', 'transport close')
+    collaborationManager.setNodes(initialNodes, [local])
+  })
+  expect(await screen.findByText('workflow.collaboration.offlineEditing')).toBeVisible()
+
+  const cloud = createServerDoc([
+    createStartNode({ id: 'start', data: { title: 'Cloud version', variables: [] } }),
+  ])
+  transport.emit.mockClear()
+  act(() => transport.receive('connect'))
+  await waitFor(() =>
+    expect(transport.emit).toHaveBeenCalledWith(
+      'user_connect',
+      expect.any(Object),
+      expect.any(Function),
+    ),
+  )
+  act(() => {
+    transport.receive('graph_sync', graphSync(cloud, 2))
+    transport.acknowledge('user_connect', { msg: 'connected' })
+  })
+
+  const dialog = await screen.findByRole('alertdialog', {
+    name: 'workflow.collaboration.epochConflictTitle',
+  })
+  expect(
+    within(dialog).getByRole('button', { name: 'workflow.collaboration.epochConflictDiscard' }),
+  ).toBeVisible()
+  await user.click(
+    within(dialog).getByRole('button', { name: 'workflow.collaboration.epochConflictExport' }),
+  )
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('alertdialog', {
+        name: 'workflow.collaboration.epochConflictTitle',
+      }),
+    ).not.toBeInTheDocument(),
+  )
+  expect(await screen.findByText('Cloud version')).toBeInTheDocument()
+  expect(downloads).toHaveLength(1)
+  expect(downloads[0]?.filename).toBe('Workflow app-offline.yml')
+  expect(loadYaml(await downloads[0]!.blob.text())).toMatchObject({
+    kind: 'app',
+    workflow: { graph: { nodes: [{ id: 'start', data: { title: 'Edited offline' } }], edges: [] } },
+  })
+  expect(api.exportDSL).toHaveBeenCalledExactlyOnceWith({
+    params: { app_id: 'app-1' },
+    query: { format: 'yaml', include_secret: false },
+  })
 })
 
 it('renders the collaborator roster and remote cursor, then disconnects on unmount', async () => {

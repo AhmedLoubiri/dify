@@ -78,6 +78,7 @@ export const createCollaborationTestEnvironment = () => {
     reactFlowStore,
     workflowStore = createWorkflowStore({}),
     bootstrap,
+    docKey,
   }: {
     appId?: string
     connected?: boolean
@@ -91,6 +92,7 @@ export const createCollaborationTestEnvironment = () => {
     reactFlowStore?: Parameters<CollaborationManager['connect']>[1]
     workflowStore?: ReturnType<typeof createWorkflowStore>
     bootstrap?: Parameters<CollaborationManager['connect']>[3]
+    docKey?: string
   } = {}) => {
     const transport = createSocket(`socket-${appId}`, connected)
     transports.set(appId, transport)
@@ -121,6 +123,7 @@ export const createCollaborationTestEnvironment = () => {
       reactFlowStore ?? store,
       workflowStore,
       bootstrap,
+      docKey,
     )
     const join = (payload = graphSync(server)) => {
       transport.receive('graph_sync', payload)

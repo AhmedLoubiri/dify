@@ -21,6 +21,7 @@ import {
 } from '@/app/components/workflow-app/store/workflow'
 import { selectCanvasSyncMode } from '@/app/components/workflow/collaboration/core/canvas-sync-mode'
 import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
+import { workflowCrdtDocKey } from '@/app/components/workflow/collaboration/core/local-crdt-storage'
 import { useCollaboration } from '@/app/components/workflow/collaboration/hooks/use-collaboration'
 import { workflowAppIdentityAtom } from '@/app/components/workflow/editor-resource/state'
 import { HooksStoreContextProvider } from '@/app/components/workflow/hooks-store/provider'
@@ -49,6 +50,7 @@ import { useWorkflowRunByCanEdit } from '../hooks/use-workflow-run'
 import { useWorkflowStartRun } from '../hooks/use-workflow-start-run'
 import WorkflowChildren from './workflow-children'
 import { WorkflowEditorLayout } from './workflow-editor-layout'
+import { WorkflowEpochConflictDialog } from './workflow-epoch-conflict-dialog'
 import WorkflowPanel from './workflow-panel'
 
 const DifyBuilderPanel = dynamic(() => import('@/features/dify-builder/panel'), { ssr: false })
@@ -56,6 +58,8 @@ const DifyBuilderPanel = dynamic(() => import('@/features/dify-builder/panel'), 
 type WorkflowMainProps = Pick<WorkflowProps, 'nodes' | 'edges' | 'viewport'> & {
   crdtEpoch?: number | null
   crdtVersion?: string | null
+  draftHash?: string
+  draftUpdatedAt?: number
 }
 type WorkflowDataUpdatePayload = Pick<
   FetchWorkflowDraftResponse,
@@ -63,7 +67,15 @@ type WorkflowDataUpdatePayload = Pick<
 >
 const HIDDEN_SECRET_VALUE = '[__HIDDEN__]'
 
-const WorkflowMain = ({ nodes, edges, viewport, crdtEpoch, crdtVersion }: WorkflowMainProps) => {
+const WorkflowMain = ({
+  nodes,
+  edges,
+  viewport,
+  crdtEpoch,
+  crdtVersion,
+  draftHash,
+  draftUpdatedAt,
+}: WorkflowMainProps) => {
   const { t } = useTranslation(['workflow', 'app'] as const)
   const featuresStore = useFeaturesStore()
   const workflowStore = useWorkflowStore()
@@ -117,8 +129,15 @@ const WorkflowMain = ({ nodes, edges, viewport, crdtEpoch, crdtVersion }: Workfl
     [flowStore, getWorkflowDraftGraphForCanvas],
   )
   const bootstrap = useMemo(
-    () => ({ nodes, edges, epoch: crdtEpoch, version: crdtVersion }),
-    [nodes, edges, crdtEpoch, crdtVersion],
+    () => ({
+      nodes,
+      edges,
+      epoch: crdtEpoch,
+      version: crdtVersion,
+      hash: draftHash,
+      updatedAt: draftUpdatedAt,
+    }),
+    [nodes, edges, crdtEpoch, crdtVersion, draftHash, draftUpdatedAt],
   )
   const { data: currentUserId } = useSuspenseQuery({
     ...userProfileQueryOptions(),
@@ -140,8 +159,20 @@ const WorkflowMain = ({ nodes, edges, viewport, crdtEpoch, crdtVersion }: Workfl
     onlineUsers,
     cursors,
     isConnected,
+    isOffline,
+    localPersistenceUnavailable,
+    epochConflict,
     isEnabled: isCollaborationEnabled,
-  } = useCollaboration(appId, appACLCapabilities.canEdit, reactFlowStore, workflowStore, bootstrap)
+  } = useCollaboration(
+    appId,
+    appACLCapabilities.canEdit,
+    reactFlowStore,
+    workflowStore,
+    bootstrap,
+    currentWorkspaceId && currentUserId
+      ? workflowCrdtDocKey(currentWorkspaceId, currentUserId, appId)
+      : undefined,
+  )
   const isCollaborationGraphLoading =
     isCollaborationEnabled &&
     (collaborationGraphState.appId !== appId || !collaborationGraphState.isReady)
@@ -295,6 +326,12 @@ const WorkflowMain = ({ nodes, edges, viewport, crdtEpoch, crdtVersion }: Workfl
       applied = request
       if (workflowStore.getState().syncWorkflowDraftHash === previousHash)
         workflowStore.getState().setSyncWorkflowDraftHash(response.hash, response.graph)
+      collaborationManager.updateEpochConflictRevision(
+        appId,
+        response.crdt_epoch,
+        response.hash,
+        response.updated_at,
+      )
       collaborationManager.resyncDraftIfEpochChanged(appId, response.crdt_epoch)
       handleWorkflowDataUpdate(response)
     }
@@ -507,6 +544,17 @@ const WorkflowMain = ({ nodes, edges, viewport, crdtEpoch, crdtVersion }: Workfl
     [appId, handleRefreshWorkflowDraft, isCollaborationEnabled, workflowStore],
   )
 
+  if (joinFailure === 'session_changed') {
+    return (
+      <div className="flex size-full flex-col items-center justify-center gap-4 system-sm-regular text-text-tertiary">
+        <p role="alert">{t(($) => $['collaboration.sessionChanged'])}</p>
+        <Button size="small" variant="secondary" onClick={() => window.location.reload()}>
+          {t(($) => $['collaboration.reloadPage'])}
+        </Button>
+      </div>
+    )
+  }
+
   if (joinFailure === 'denied' || joinFailure === 'deleted' || joinFailure === 'unauthorized') {
     return (
       <div
@@ -549,6 +597,25 @@ const WorkflowMain = ({ nodes, edges, viewport, crdtEpoch, crdtVersion }: Workfl
                 sidePanel={<WorkflowPanel />}
               >
                 <WorkflowChildren />
+                {isCollaborationEnabled &&
+                  !isCollaborationGraphLoading &&
+                  (isOffline || localPersistenceUnavailable) && (
+                    <div
+                      role="status"
+                      className="pointer-events-none absolute start-1/2 top-16 flex -translate-x-1/2 flex-col gap-1 rounded-lg border border-components-panel-border bg-components-panel-bg px-3 py-2 system-xs-medium text-text-warning shadow-md"
+                    >
+                      {isOffline && <p>{t(($) => $['collaboration.offlineEditing'])}</p>}
+                      {localPersistenceUnavailable && (
+                        <p>{t(($) => $['collaboration.localPersistenceUnavailable'])}</p>
+                      )}
+                    </div>
+                  )}
+                <WorkflowEpochConflictDialog
+                  appId={appId}
+                  appName={appDetail.name}
+                  canExport={appACLCapabilities.canImportExportDSL}
+                  open={isCollaborationEnabled && !!epochConflict}
+                />
                 {isCollaborationGraphLoading && (
                   <div
                     data-testid="collaboration-graph-loading"

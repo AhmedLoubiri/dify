@@ -1,5 +1,6 @@
 import { discardRegistrationSessionState } from '@/app/components/base/amplitude/registration-session-state'
 import { resetUser } from '@/app/components/base/amplitude/utils'
+import { wipeAllLocalWorkflowCrdtDocs } from '@/app/components/workflow/collaboration/core/local-crdt-storage'
 import { clearPageLeaveGuards, confirmPageLeave } from '@/utils/page-leave-guard'
 import { basePath } from '@/utils/var'
 import { consoleQuery } from './console'
@@ -11,7 +12,8 @@ export function logoutMutationOptions({ redirectTo = '/signin' }: { redirectTo?:
       // alive after the server has logged out. Obtain consent before ending the session.
       if (!confirmPageLeave()) throw new Error('Logout cancelled')
     },
-    onSuccess: () => {
+    onSuccess: async () => {
+      await wipeAllLocalWorkflowCrdtDocs()
       // Registration markers and Analytics identity can survive a page reload,
       // so clear them explicitly after the server has ended the session.
       discardRegistrationSessionState()

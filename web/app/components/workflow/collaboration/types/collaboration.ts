@@ -1,4 +1,12 @@
-export type JoinFailure = 'denied' | 'deleted' | 'unauthorized' | 'upgrade_required' | 'unavailable'
+import type { Edge, Node } from '../../types'
+
+export type JoinFailure =
+  | 'denied'
+  | 'deleted'
+  | 'unauthorized'
+  | 'upgrade_required'
+  | 'unavailable'
+  | 'session_changed'
 
 export type OnlineUser = {
   user_id: string
@@ -30,6 +38,9 @@ export type NodePanelPresenceMap = Record<string, Record<string, NodePanelPresen
 export type CollaborationState = {
   appId: string
   isConnected: boolean
+  isOffline: boolean
+  localPersistenceUnavailable: boolean
+  epochConflict: EpochConflict | null
   onlineUsers: OnlineUser[]
   cursors: Record<string, CursorPosition>
   nodePanelPresence: NodePanelPresenceMap
@@ -86,6 +97,8 @@ export type DraftSaved = {
 }
 
 export type GraphReset = Omit<DraftSaved, 'seq'> & { snapshot: Uint8Array }
+
+export type EpochConflict = GraphReset & { localNodes: Node[]; localEdges: Edge[] }
 
 export type RestoreIntentData = {
   versionId: string

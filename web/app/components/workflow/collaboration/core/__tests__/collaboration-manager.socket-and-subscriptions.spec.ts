@@ -61,7 +61,8 @@ it('reconnects with its imported version and applies server deltas without clear
     clientVersion: version.encode(),
   })
   oldJoin(null, { msg: 'unauthorized' }, 401)
-  expect(manager.canApplyLocalGraphMutation()).toBe(false)
+  expect(manager.canApplyLocalGraphMutation()).toBe(true)
+  await expect(manager.waitForPendingAcks()).rejects.toThrow('offline')
 
   server.getMap('edges').set('edge', createEdge('edge', original.id, original.id))
   const delta = server.export({ mode: 'update', from: version })
@@ -77,7 +78,7 @@ it('reconnects with its imported version and applies server deltas without clear
   expect(state.getNodes()).toMatchObject([original])
 })
 
-it('rejoins for a snapshot after a 409 and rejects the pending read barrier', async () => {
+it('rejoins after a 409 and keeps unsent edits until the epoch conflict is resolved', async () => {
   const { manager, state, emit, acknowledge, join } = await createSession({ autoAck: false })
   manager.setNodes([], [createNode('stale')])
   const barrier = manager.waitForPendingAcks()
@@ -92,6 +93,8 @@ it('rejoins for a snapshot after a 409 and rejects the pending read barrier', as
     epoch: 1,
   })
   join(graphSync(createServerDoc([createNode('restored')]), 2))
+  expect(manager.exportConflictLocalGraph()?.nodes).toMatchObject([{ id: 'stale' }])
+  await expect(manager.resolveEpochConflict('accept-server')).resolves.toBe(true)
   expect(state.getNodes()).toMatchObject([{ id: 'restored' }])
   expect(manager.canUndo()).toBe(false)
 })

@@ -10,6 +10,7 @@ import type {
   CollaborationUpdate,
   CursorPosition,
   DraftSaved,
+  EpochConflict,
   GraphReset,
   GraphSync,
   GraphUpdate,
@@ -22,6 +23,7 @@ import type {
   WorkflowJoin,
 } from '../types/collaboration'
 import type { CRDTProvider } from './crdt-provider'
+import type { LocalCrdtLog, LocalCrdtStorage } from './local-crdt-storage'
 import { cloneDeep } from 'es-toolkit/object'
 import { isEqual } from 'es-toolkit/predicate'
 import { isExternalAgentWorkflowPreviewData } from '@/features/agent-v2/external-agent/workflow-preview/types'
@@ -35,6 +37,7 @@ import {
   sanitizeEdgeForBroadcast,
   sanitizeNodeForBroadcast,
 } from './graph-projection'
+import { localWorkflowCrdtStorage } from './local-crdt-storage'
 import { emitWithAuthGuard, isDefaultSocketUrl, webSocketClient } from './websocket-manager'
 
 const externalAgentSingleRunFields = new Set([
@@ -107,6 +110,15 @@ type WorkflowStore = Pick<StoreApi<Shape>, 'getState' | 'subscribe'> & {
 export type DraftBootstrap = Graph & {
   epoch?: number | null
   version?: string | null
+  hash?: string
+  updatedAt?: number
+}
+
+type EpochReset = {
+  epoch: number
+  snapshot: Uint8Array
+  sync?: GraphSync
+  saved?: DraftSaved
 }
 
 type AgentProjection = {
@@ -120,7 +132,10 @@ const graphNodes = (nodes: Node[]) =>
 const isAgentNode = ({ data }: Node) =>
   isAgentV2NodeData(data) || isExternalAgentWorkflowPreviewData(data)
 const isAccessFailure = (failure: JoinFailure | null) =>
-  failure === 'denied' || failure === 'deleted' || failure === 'unauthorized'
+  failure === 'denied' ||
+  failure === 'deleted' ||
+  failure === 'unauthorized' ||
+  failure === 'session_changed'
 
 const toLoroValue = (value: unknown): Value => cloneDeep(value) as Value
 const toLoroRecord = (value: unknown): Record<string, Value> =>
@@ -130,6 +145,7 @@ export class CollaborationManager {
   private crdtRuntime: CrdtRuntime | null = null
   private crdtRuntimePromise: Promise<CrdtRuntime> | null = null
   private targetAppId: string | null = null
+  private targetDocKey: string | undefined
   private connectGeneration = 0
   private doc: LoroDoc | null = null
   private undoManager: UndoManager | null = null
@@ -154,6 +170,15 @@ export class CollaborationManager {
   private joinFailure: JoinFailure | null = null
   private joinAttempt = 0
   private joinAcknowledged = false
+  private pendingGraphSync: GraphSync | undefined
+  private queuedReset: GraphReset | undefined
+  private queuedSaved: DraftSaved | undefined
+  private pendingEpochReset: EpochReset | undefined
+  private conflictWalId: number | undefined
+  private epochConflict: EpochConflict | null = null
+  private resolvingEpoch: EpochReset | undefined
+  private waitingForSnapshot = false
+  private joinRetry: ReturnType<typeof setTimeout> | undefined
   private graphSynchronized = false
   private hasJoinedRoom = false
   private localDraftFallbackActive = false
@@ -166,58 +191,146 @@ export class CollaborationManager {
   private bootstrap: DraftBootstrap | undefined
   private agentProjection = new Map<string, AgentProjection>()
   private pendingEnvironmentSaves = new Set<Promise<void>>()
+  private docKey: string | undefined
+  private unwatchLocalDoc: (() => void) | undefined
+  private localPersistenceUnavailable = false
+  private readonly sourceTabId = Math.random().toString(36).slice(2)
 
-  /** Only an imported server document can supply the history behind a reconnect cursor. */
-  private joinWorkflow(socket: Socket, forceSnapshot = false): void {
-    if (!this.currentAppId || !socket.connected) return
+  private readonly storage: LocalCrdtStorage
 
+  constructor(storage = localWorkflowCrdtStorage) {
+    this.storage = storage
+  }
+
+  private joinWorkflow(socket: Socket, forceSnapshot = false, reloadLocal = true): void {
+    const appId = this.currentAppId
+    if (this.socket !== socket || !appId || !socket.connected) return
+
+    clearTimeout(this.joinRetry)
     this.provider?.pause()
     this.joinAcknowledged = false
     this.graphSynchronized = false
+    this.waitingForSnapshot = forceSnapshot
+    this.pendingGraphSync = undefined
     this.pendingGraphUpdates = []
     this.emitGraphReadyState()
     const attempt = ++this.joinAttempt
-    const clientVersion =
-      this.hasCanonicalDoc && !forceSnapshot ? this.doc?.oplogVersion().encode() : undefined
-    const payload: WorkflowJoin = {
-      workflow_id: this.currentAppId,
-      protocol_version: 2,
-      ...(this.epoch !== undefined ? { epoch: this.epoch } : {}),
-      ...(clientVersion ? { clientVersion } : {}),
+    const sendJoin = (log?: LocalCrdtLog) => {
+      if (this.socket !== socket || attempt !== this.joinAttempt || !socket.connected) return
+      if (log) this.provider?.mergeLocalLog(log)
+      const clientVersion =
+        this.hasCanonicalDoc && !forceSnapshot ? this.doc?.oplogVersion().encode() : undefined
+      const payload: WorkflowJoin = {
+        workflow_id: appId,
+        protocol_version: 2,
+        ...(this.epoch !== undefined ? { epoch: this.epoch } : {}),
+        ...(clientVersion ? { clientVersion } : {}),
+      }
+      socket
+        .timeout(JOIN_TIMEOUT)
+        .emit(
+          'user_connect',
+          payload,
+          (error: Error | null, body?: { msg: string }, status?: number) => {
+            if (this.socket !== socket || attempt !== this.joinAttempt) return
+            if (!error && body?.msg === 'connected') {
+              this.joinAcknowledged = true
+              this.completeJoin(socket)
+            } else if (error && this.hasJoinedRoom) {
+              this.joinRetry = setTimeout(
+                () => this.joinWorkflow(socket, forceSnapshot),
+                JOIN_TIMEOUT,
+              )
+            } else if (error || status === 503) {
+              this.handleUnavailable(socket)
+            } else {
+              this.handleFailure(status)
+            }
+          },
+        )
     }
-    socket
-      .timeout(JOIN_TIMEOUT)
-      .emit(
-        'user_connect',
-        payload,
-        (error: Error | null, body?: { msg: string }, status?: number) => {
-          if (this.socket !== socket || attempt !== this.joinAttempt) return
-          if (!error && body?.msg === 'connected') {
-            this.joinAcknowledged = true
-            this.completeJoin()
-          } else if (error || status === 503) {
-            this.handleUnavailable(socket)
-          } else {
-            this.handleFailure(status)
-          }
-        },
-      )
+
+    const docKey = this.docKey
+    if (docKey && reloadLocal && this.hasCanonicalDoc)
+      void this.readLocalLog(docKey).then(sendJoin).catch(this.handleSyncError)
+    else sendJoin()
   }
 
-  private completeJoin(): void {
-    if (!this.joinAcknowledged || !this.graphSynchronized) return
+  private completeJoin(socket: Socket): void {
+    const sync = this.pendingGraphSync
+    if (!this.joinAcknowledged || !sync) return
 
-    const rejoined = this.hasJoinedRoom
-    this.hasJoinedRoom = true
-    this.emitGraphReadyState()
-    this.eventEmitter.emit('stateChange', { isConnected: true })
-    if (rejoined)
-      this.eventEmitter.emit('workflowUpdate', { appId: this.currentAppId, timestamp: Date.now() })
+    this.pendingGraphSync = undefined
+    try {
+      this.handleGraphSync(socket, sync)
+    } catch (error) {
+      this.handleSyncError(error)
+    }
   }
 
-  private handleFailure(status?: number): void {
+  private handleSyncError = (error: unknown): void => {
+    console.error('Error synchronizing workflow graph:', error)
+    this.handleFailure(503)
+  }
+
+  private markPersistenceUnavailable = (): void => {
+    if (this.localPersistenceUnavailable) return
+    this.localPersistenceUnavailable = true
+    this.eventEmitter.emit('stateChange', { localPersistenceUnavailable: true })
+  }
+
+  private async readLocalLog(docKey: string): Promise<LocalCrdtLog | undefined> {
+    try {
+      return await this.storage.readDoc(docKey, true)
+    } catch {
+      if (this.docKey === docKey && !this.storage.isStopped) this.markPersistenceUnavailable()
+    }
+  }
+
+  private setEpochConflict(conflict: EpochConflict | null): void {
+    if (this.epochConflict === conflict) return
+    this.epochConflict = conflict
+    this.eventEmitter.emit('stateChange', { epochConflict: conflict })
+  }
+
+  exportConflictLocalGraph(appId = this.currentAppId): Graph | undefined {
+    if (
+      this.currentAppId !== appId ||
+      !this.epochConflict ||
+      !this.joinAcknowledged ||
+      !this.socket?.connected ||
+      this.joinFailure
+    )
+      return
+    return cloneDeep({ nodes: this.epochConflict.localNodes, edges: this.epochConflict.localEdges })
+  }
+
+  async resolveEpochConflict(
+    resolution: 'accept-server',
+    appId = this.currentAppId,
+  ): Promise<boolean> {
+    const socket = this.socket
+    const reset = this.pendingEpochReset
+    if (
+      this.currentAppId !== appId ||
+      resolution !== 'accept-server' ||
+      !socket?.connected ||
+      !reset ||
+      !this.epochConflict ||
+      !this.joinAcknowledged ||
+      this.resolvingEpoch
+    )
+      return false
+    await this.replaceEpoch(socket, reset, true)
+    return this.epochConflict === null && !this.joinFailure
+  }
+
+  private handleFailure(status?: number | 'session_changed', purge = true): void {
     let failure: JoinFailure
     switch (status) {
+      case 'session_changed':
+        failure = 'session_changed'
+        break
       case 401:
         failure = 'unauthorized'
         break
@@ -235,8 +348,14 @@ export class CollaborationManager {
     }
     this.joinFailure = failure
     this.closeSocket()
+    this.setEpochConflict(null)
+    this.pendingEpochReset = undefined
     if (isAccessFailure(failure)) {
       this.releaseCrdt()
+      this.unwatchLocalDoc?.()
+      this.unwatchLocalDoc = undefined
+      if (purge && this.docKey && (status === 403 || status === 404))
+        void this.storage.deleteLocalDoc(this.docKey, status).catch(this.markPersistenceUnavailable)
       this.bootstrap = undefined
       this.agentProjection.clear()
       this.pendingEnvironmentSaves.clear()
@@ -265,7 +384,11 @@ export class CollaborationManager {
   }
 
   handleDraftRequestFailure(appId: string, status: number): void {
-    if (this.currentAppId === appId && [401, 403, 404, 426].includes(status) && !this.joinFailure)
+    if (
+      this.currentAppId === appId &&
+      [401, 403, 404, 426].includes(status) &&
+      !isAccessFailure(this.joinFailure)
+    )
       this.handleFailure(status)
   }
 
@@ -557,7 +680,7 @@ export class CollaborationManager {
   }
 
   private canWriteGraph(): boolean {
-    return !this.isUndoRedoInProgress && this.isConnected() && this.canApplyLocalGraphMutation()
+    return !this.isUndoRedoInProgress && this.hasJoinedRoom && this.canApplyLocalGraphMutation()
   }
 
   destroy = (): void => {
@@ -603,16 +726,23 @@ export class CollaborationManager {
     this.emitUndoRedoStateChange()
   }
 
-  private initializeCrdt(socket: Socket, snapshot?: Uint8Array): void {
+  private initializeCrdt(
+    socket: Socket,
+    epoch?: number,
+    snapshot?: Uint8Array,
+    log?: LocalCrdtLog,
+  ): Uint8Array | undefined {
     const { CRDTProvider, LoroDoc, UndoManager } = this.getCrdtRuntime()
     const doc = new LoroDoc()
     if (snapshot) doc.import(new Uint8Array(snapshot))
+    const snapshotVersion = snapshot ? doc.oplogVersion().encode() : undefined
     this.releaseCrdt()
     this.doc = doc
     this.nodesMap = doc.getMap('nodes') as LoroMap<Record<string, Value>>
     this.edgesMap = doc.getMap('edges') as LoroMap<Record<string, Value>>
-    this.hasCanonicalDoc = snapshot !== undefined
-    if (!snapshot && this.bootstrap) {
+    this.hasCanonicalDoc = epoch !== undefined
+    if (epoch !== undefined) this.epoch = epoch
+    if (!this.hasCanonicalDoc && this.bootstrap) {
       this.syncNodes([], graphNodes(this.bootstrap.nodes).map(sanitizeNodeForBroadcast))
       this.syncEdges([], this.bootstrap.edges.map(sanitizeEdgeForBroadcast))
       doc.commit({ origin: 'sys:seed' })
@@ -634,13 +764,30 @@ export class CollaborationManager {
       },
     })
 
-    this.provider = new CRDTProvider(socket, doc, (status) => {
-      if (this.socket !== socket) return
-      if (status === 409) this.joinWorkflow(socket, true)
-      else this.handleFailure(status)
-    })
+    this.provider = new CRDTProvider(
+      socket,
+      doc,
+      (status) => {
+        if (this.socket !== socket) return
+        if (status === 409) this.joinWorkflow(socket, true)
+        else if (status === undefined) this.joinWorkflow(socket)
+        else this.handleFailure(status)
+      },
+      this.docKey && epoch !== undefined
+        ? {
+            storage: this.storage,
+            docKey: this.docKey,
+            sourceTabId: this.sourceTabId,
+            epoch,
+            onUnavailable: this.markPersistenceUnavailable,
+            unavailable: this.localPersistenceUnavailable,
+          }
+        : undefined,
+    )
     this.setupSubscriptions()
+    if (log) this.provider.mergeLocalLog(log)
     this.emitUndoRedoStateChange()
+    return snapshotVersion
   }
 
   async connect(
@@ -648,10 +795,12 @@ export class CollaborationManager {
     reactFlowStore?: ReactFlowStore,
     workflowStore?: WorkflowStore,
     bootstrap?: DraftBootstrap,
+    docKey?: string,
   ): Promise<string> {
     const connectionId = Math.random().toString(36).substring(2, 11)
-    if (this.targetAppId !== appId) {
+    if (this.targetAppId !== appId || this.targetDocKey !== docKey) {
       this.targetAppId = appId
+      this.targetDocKey = docKey
       this.connectGeneration += 1
     }
     const connectGeneration = this.connectGeneration
@@ -661,7 +810,7 @@ export class CollaborationManager {
     if (connectGeneration !== this.connectGeneration || this.targetAppId !== appId)
       return connectionId
 
-    if (this.currentAppId === appId) {
+    if (this.currentAppId === appId && this.docKey === docKey) {
       this.activeConnections.add(connectionId)
       return connectionId
     }
@@ -691,12 +840,41 @@ export class CollaborationManager {
       this.emitGraphReadyState()
     })
 
+    this.docKey = docKey
+    let log: LocalCrdtLog | undefined
+    if (docKey) {
+      if (this.storage.isStopped) {
+        this.handleFailure('session_changed', false)
+        return connectionId
+      }
+      this.unwatchLocalDoc = this.storage.watchDoc(docKey, (status) =>
+        this.handleFailure(status ?? 'session_changed', false),
+      )
+      log = await this.readLocalLog(docKey)
+      if (
+        connectGeneration !== this.connectGeneration ||
+        this.currentAppId !== appId ||
+        this.docKey !== docKey ||
+        this.joinFailure
+      )
+        return connectionId
+    }
+
     const socket = webSocketClient.connect(appId)
     this.socket = socket
     this.setupSocketEventListeners(socket)
-    this.initializeCrdt(socket)
+    const epoch =
+      log?.updates.find((entry) => entry.origin === 'local' && !entry.acknowledged)?.epoch ??
+      log?.checkpoint?.epoch
+    try {
+      this.initializeCrdt(socket, epoch, undefined, log)
+    } catch (error) {
+      console.error('Error loading cached workflow graph:', error)
+      this.initializeCrdt(socket)
+      this.markPersistenceUnavailable()
+    }
     this.emitGraphReadyState()
-    if (socket.connected) this.joinWorkflow(socket)
+    if (socket.connected) this.joinWorkflow(socket, false, false)
 
     return connectionId
   }
@@ -708,6 +886,8 @@ export class CollaborationManager {
 
   private resetTransportState(reason?: string): void {
     this.joinAttempt += 1
+    clearTimeout(this.joinRetry)
+    this.pendingGraphSync = undefined
     this.joinAcknowledged = false
     this.graphSynchronized = false
     this.pendingGraphUpdates = []
@@ -716,7 +896,11 @@ export class CollaborationManager {
     this.cursors = {}
     this.onlineUsers = []
     this.nodePanelPresence = {}
-    this.eventEmitter.emit('stateChange', { isConnected: false, disconnectReason: reason })
+    this.eventEmitter.emit('stateChange', {
+      isConnected: false,
+      isOffline: this.isOffline(),
+      disconnectReason: reason,
+    })
     this.eventEmitter.emit('onlineUsers', [])
     this.eventEmitter.emit('cursors', {})
     this.eventEmitter.emit('nodePanelPresence', {})
@@ -733,9 +917,21 @@ export class CollaborationManager {
   private forceDisconnect(preserveConnectIntent = false): void {
     if (!preserveConnectIntent) {
       this.targetAppId = null
+      this.targetDocKey = undefined
       this.connectGeneration += 1
     }
     this.closeSocket()
+    this.unwatchLocalDoc?.()
+    this.unwatchLocalDoc = undefined
+    this.docKey = undefined
+    this.localPersistenceUnavailable = false
+    this.setEpochConflict(null)
+    this.pendingEpochReset = undefined
+    this.queuedReset = undefined
+    this.queuedSaved = undefined
+    this.waitingForSnapshot = false
+    this.resolvingEpoch = undefined
+    this.eventEmitter.emit('stateChange', { isOffline: false, localPersistenceUnavailable: false })
     this.unsubscribeWorkflowStore?.()
     this.unsubscribeWorkflowStore = undefined
     this.workflowStore = undefined
@@ -758,14 +954,24 @@ export class CollaborationManager {
   isConnected(): boolean {
     return (
       !this.joinFailure &&
+      !this.pendingEpochReset &&
       this.joinAcknowledged &&
       this.graphSynchronized &&
       this.socket?.connected === true
     )
   }
 
+  private isOffline(): boolean {
+    return this.hasJoinedRoom && !this.joinFailure && !this.isConnected()
+  }
+
   hasActiveDraftSession(appId: string): boolean {
-    return this.currentAppId === appId && this.hasCanonicalDoc && !this.localDraftFallbackActive
+    return (
+      this.currentAppId === appId &&
+      this.hasJoinedRoom &&
+      this.hasCanonicalDoc &&
+      !this.localDraftFallbackActive
+    )
   }
 
   usesServerDraft(appId: string): boolean {
@@ -780,9 +986,21 @@ export class CollaborationManager {
       this.epoch !== undefined &&
       epoch > this.epoch &&
       socket?.connected &&
+      !this.pendingEpochReset &&
       this.joinAcknowledged
     )
       this.joinWorkflow(socket, true)
+  }
+
+  updateEpochConflictRevision(
+    appId: string,
+    epoch: number | null | undefined,
+    hash: string,
+    updatedAt: number,
+  ): void {
+    const conflict = this.epochConflict
+    if (this.currentAppId === appId && conflict && conflict.epoch === epoch)
+      this.setEpochConflict({ ...conflict, hash, updatedAt })
   }
 
   isDraftAccessBlocked(appId: string): boolean {
@@ -798,13 +1016,18 @@ export class CollaborationManager {
   async waitForPendingAcks(appId = this.currentAppId): Promise<void> {
     const provider = this.provider
     if (!provider || this.currentAppId !== appId || !this.isConnected())
-      throw new Error('Workflow collaboration is not ready.')
+      throw new Error(
+        this.isOffline()
+          ? 'Workflow collaboration is offline or resynchronizing.'
+          : 'Workflow collaboration is not ready.',
+      )
     await provider.waitForPendingAcks()
     if (this.provider !== provider || !this.isConnected())
       throw new Error('Workflow collaboration changed while saving.')
   }
 
   async waitForDraftWrites(appId: string): Promise<void> {
+    if (!this.isConnected()) return this.waitForPendingAcks(appId)
     const doc = this.doc
     do {
       if (this.pendingEnvironmentSaves.size > 0 && this.currentAppId === appId)
@@ -832,7 +1055,7 @@ export class CollaborationManager {
 
   getNodes(): Node[] {
     const nodesMap = this.nodesMap
-    if (!nodesMap) return []
+    if (!nodesMap || (this.hasCanonicalDoc && !this.hasJoinedRoom)) return []
 
     const { LoroMap } = this.getCrdtRuntime()
     return nodesMap.keys().map((id) => {
@@ -843,7 +1066,9 @@ export class CollaborationManager {
   }
 
   getEdges(): Edge[] {
-    return this.edgesMap ? (Array.from(this.edgesMap.values()) as Edge[]) : []
+    return this.edgesMap && (!this.hasCanonicalDoc || this.hasJoinedRoom)
+      ? (Array.from(this.edgesMap.values()) as Edge[])
+      : []
   }
 
   private getCanvasSyncMode() {
@@ -851,18 +1076,29 @@ export class CollaborationManager {
   }
 
   isGraphReady(): boolean {
-    return this.localDraftFallbackActive || this.isConnected()
+    return (
+      this.localDraftFallbackActive ||
+      (this.hasJoinedRoom && this.hasCanonicalDoc && !this.joinFailure)
+    )
   }
 
   canApplyLocalGraphMutation(): boolean {
-    return this.getCanvasSyncMode() === 'live-edit' && (!this.currentAppId || this.isGraphReady())
+    return (
+      this.getCanvasSyncMode() === 'live-edit' &&
+      !this.pendingEpochReset &&
+      !this.waitingForSnapshot &&
+      (!this.currentAppId || this.isGraphReady())
+    )
   }
 
   private handleUnavailable(socket: Socket): void {
     if (this.socket !== socket) return
 
     if (!this.hasJoinedRoom && isDefaultSocketUrl()) {
+      this.waitingForSnapshot = false
       this.localDraftFallbackActive = true
+      this.localPersistenceUnavailable = false
+      this.eventEmitter.emit('stateChange', { localPersistenceUnavailable: false })
       this.workflowStore?.setState({ localDraftFallbackActive: true })
       this.closeSocket()
       this.releaseCrdt()
@@ -942,7 +1178,12 @@ export class CollaborationManager {
 
   onStateChange(callback: (state: Partial<CollaborationState>) => void): () => void {
     const unsubscribe = this.eventEmitter.on('stateChange', callback)
-    callback({ isConnected: this.isConnected() })
+    callback({
+      isConnected: this.isConnected(),
+      isOffline: this.isOffline(),
+      localPersistenceUnavailable: this.localPersistenceUnavailable,
+      epochConflict: this.epochConflict,
+    })
     return unsubscribe
   }
 
@@ -1172,6 +1413,8 @@ export class CollaborationManager {
         this.currentAppId !== appId ||
         generation !== this.crdtGeneration ||
         !this.hasCanonicalDoc ||
+        !this.hasJoinedRoom ||
+        this.joinFailure ||
         this.getCanvasSyncMode() === 'frozen-preview' ||
         this.projectionFrame !== undefined
       )
@@ -1200,7 +1443,12 @@ export class CollaborationManager {
     selectedNodeId: string | null = null,
     preserveLocalNodeState = true,
   ): void {
-    if (!this.hasCanonicalDoc || this.getCanvasSyncMode() === 'frozen-preview') return
+    if (
+      !this.hasCanonicalDoc ||
+      !this.hasJoinedRoom ||
+      this.getCanvasSyncMode() === 'frozen-preview'
+    )
+      return
 
     const graph = projectValidGraph(
       this.mergeLocalNodeState(this.getNodes(), preserveLocalNodeState),
@@ -1271,13 +1519,6 @@ export class CollaborationManager {
     URL.revokeObjectURL(url)
   }
 
-  private installSnapshot(socket: Socket, epoch: number, snapshot: Uint8Array): void {
-    this.initializeCrdt(socket, snapshot)
-    this.epoch = epoch
-    this.lastSavedSeq = -1
-    this.agentProjection.clear()
-  }
-
   private preserveBootstrapAgentProjection(sync: GraphSync): void {
     const bootstrap = this.bootstrap
     this.bootstrap = undefined
@@ -1307,36 +1548,202 @@ export class CollaborationManager {
   }
 
   private handleGraphSync(socket: Socket, sync: GraphSync): void {
-    if (this.socket !== socket || !this.doc) return
+    if (!this.doc) return
 
-    if (!this.hasCanonicalDoc || this.epoch === undefined || sync.epoch >= this.epoch) {
-      if (sync.snapshot) {
-        this.installSnapshot(socket, sync.epoch, sync.snapshot)
-        this.preserveBootstrapAgentProjection(sync)
-      } else if (sync.resetRequired || !this.hasCanonicalDoc || this.epoch !== sync.epoch) {
+    const queued = this.queuedReset
+    if (queued && queued.epoch > sync.epoch) {
+      this.queuedReset = undefined
+      this.startEpochReset(socket, { ...queued, saved: { ...queued, seq: 0 } })
+      return
+    }
+    if (sync.snapshot) {
+      this.startEpochReset(socket, { epoch: sync.epoch, snapshot: sync.snapshot, sync })
+      return
+    }
+    if (sync.resetRequired || !this.hasCanonicalDoc || this.epoch !== sync.epoch) {
+      this.joinWorkflow(socket, true)
+      return
+    }
+    if (this.pendingEpochReset) {
+      if (this.pendingEpochReset.epoch > sync.epoch) {
         this.joinWorkflow(socket, true)
         return
-      } else if (sync.serverDelta?.byteLength) {
-        this.doc.import(new Uint8Array(sync.serverDelta))
       }
-      this.provider?.resetCursor(sync.epoch, sync.serverVersion, sync.seq)
+      this.pendingEpochReset = undefined
+      this.conflictWalId = undefined
+      this.setEpochConflict(null)
     }
+    if (sync.serverDelta?.byteLength)
+      this.provider?.importGraphUpdate({
+        epoch: sync.epoch,
+        seq: sync.seq,
+        delta: sync.serverDelta,
+      })
+    this.finishGraphSync(sync)
+    this.applyQueuedSaved()
+    this.drainQueuedReset(socket)
+  }
 
+  private finishGraphSync(sync?: GraphSync, snapshotVersion?: Uint8Array): void {
+    const epoch = this.epoch
+    if (epoch === undefined) return
+
+    const rejoined = this.hasJoinedRoom
+    this.hasJoinedRoom = true
     this.graphSynchronized = true
+    this.waitingForSnapshot = false
+    if (sync) this.preserveBootstrapAgentProjection(sync)
+    this.provider?.resetCursor(epoch, sync?.serverVersion ?? snapshotVersion, sync?.seq)
     for (const update of this.pendingGraphUpdates) this.provider?.importGraphUpdate(update)
-    this.pendingGraphUpdates = []
+    this.pendingGraphUpdates = this.pendingGraphUpdates.filter((update) => update.epoch > epoch)
     this.refreshGraphSynchronously()
-    this.completeJoin()
+    this.emitGraphReadyState()
+    this.eventEmitter.emit('stateChange', { isConnected: this.isConnected(), isOffline: false })
+    if (rejoined && sync)
+      this.eventEmitter.emit('workflowUpdate', { appId: this.currentAppId, timestamp: Date.now() })
   }
 
   private handleGraphReset(socket: Socket, reset: GraphReset): void {
-    if (this.socket !== socket || (this.epoch !== undefined && reset.epoch <= this.epoch)) return
+    if (this.epoch !== undefined && this.hasCanonicalDoc && reset.epoch <= this.epoch) return
+    if (!this.joinAcknowledged || !this.hasJoinedRoom || this.resolvingEpoch) {
+      if (!this.queuedReset || reset.epoch > this.queuedReset.epoch) this.queuedReset = reset
+      return
+    }
 
-    this.installSnapshot(socket, reset.epoch, reset.snapshot)
-    this.bootstrap = undefined
-    this.provider?.resetCursor(reset.epoch)
+    if (!this.pendingEpochReset || reset.epoch > this.pendingEpochReset.epoch)
+      this.startEpochReset(socket, { ...reset, saved: { ...reset, seq: 0 } })
+  }
+
+  private startEpochReset(socket: Socket, reset: EpochReset): void {
+    this.pendingEpochReset = reset
+    this.provider?.pause()
+    this.emitGraphReadyState()
+    if (this.docKey) {
+      void this.replaceEpoch(socket, reset, false)
+      return
+    }
+    if (this.provider?.hasVolatileLocalEdits()) {
+      this.showEpochConflict(reset)
+      return
+    }
+    this.installEpoch(socket, reset)
+  }
+
+  private async replaceEpoch(socket: Socket, reset: EpochReset, discard: boolean): Promise<void> {
+    this.resolvingEpoch = reset
+    const attempt = this.joinAttempt
+    const isCurrent = () =>
+      this.socket === socket && this.joinAttempt === attempt && this.pendingEpochReset === reset
+    try {
+      await this.provider?.flushLocalWrites()
+      if (!isCurrent()) return
+
+      const volatile = !discard && this.provider?.hasVolatileLocalEdits() === true
+      const docKey = this.docKey
+      let log: LocalCrdtLog | undefined
+      if (docKey) {
+        const previousEpoch = this.hasCanonicalDoc ? this.epoch : undefined
+        try {
+          const result = await this.storage.replaceSnapshot(
+            {
+              docKey,
+              epoch: reset.epoch,
+              snapshot: new Uint8Array(reset.snapshot),
+              updatedAt: Date.now(),
+            },
+            previousEpoch,
+            discard ? this.conflictWalId : undefined,
+            volatile,
+          )
+          if (!isCurrent()) return
+          if (volatile || result.conflicts.length) {
+            const sameEpoch = result.conflicts.filter((entry) => entry.epoch === previousEpoch)
+            const conflictEpoch = volatile
+              ? previousEpoch
+              : (sameEpoch[0]?.epoch ?? result.conflicts[0]?.epoch)
+            if (conflictEpoch !== previousEpoch)
+              this.initializeCrdt(socket, conflictEpoch, undefined, result)
+            else this.provider?.mergeLocalLog(result)
+            const reviewedWalId = result.conflicts
+              .filter((entry) => entry.epoch === conflictEpoch)
+              .at(-1)?.id
+            this.showEpochConflict(reset, reviewedWalId)
+            return
+          }
+          if (result.checkpoint && result.checkpoint.epoch > reset.epoch) {
+            this.joinWorkflow(socket, true)
+            return
+          }
+          log = result
+        } catch {
+          if (!isCurrent()) return
+          this.markPersistenceUnavailable()
+          if (!discard && this.provider?.hasPendingLocalEdits()) {
+            this.showEpochConflict(reset)
+            return
+          }
+        }
+      }
+      if (volatile) this.showEpochConflict(reset)
+      else this.installEpoch(socket, reset, log)
+    } catch (error) {
+      if (isCurrent()) this.handleSyncError(error)
+    } finally {
+      if (this.resolvingEpoch === reset) {
+        this.resolvingEpoch = undefined
+        if (this.socket === socket) this.drainQueuedReset(socket)
+      }
+    }
+  }
+
+  private showEpochConflict(reset: EpochReset, walId?: number): void {
+    this.hasJoinedRoom = true
+    const graph = projectValidGraph(this.getNodes(), this.getEdges())
+    const bootstrap = this.bootstrap?.epoch === reset.epoch ? this.bootstrap : undefined
+    const previous = this.epochConflict?.epoch === reset.epoch ? this.epochConflict : undefined
+    this.conflictWalId = walId
+    this.setEpochConflict({
+      epoch: reset.epoch,
+      snapshot: new Uint8Array(reset.snapshot),
+      hash: reset.saved?.hash ?? previous?.hash ?? bootstrap?.hash ?? '',
+      updatedAt: reset.saved?.updatedAt ?? previous?.updatedAt ?? bootstrap?.updatedAt ?? 0,
+      localNodes: graph.nodes,
+      localEdges: graph.edges,
+    })
     this.refreshGraphSynchronously()
-    this.handleDraftSaved({ ...reset, seq: 0 })
+    this.emitGraphReadyState()
+    this.eventEmitter.emit('stateChange', { isConnected: false, isOffline: false })
+    if (reset.sync && !previous?.hash && !bootstrap?.hash)
+      this.eventEmitter.emit('workflowUpdate', { appId: this.currentAppId, timestamp: Date.now() })
+  }
+
+  private installEpoch(socket: Socket, reset: EpochReset, log?: LocalCrdtLog): void {
+    const snapshotVersion = this.initializeCrdt(socket, reset.epoch, reset.snapshot, log)
+    this.lastSavedSeq = -1
+    this.agentProjection.clear()
+    this.pendingEpochReset = undefined
+    this.conflictWalId = undefined
+    this.setEpochConflict(null)
+    if (!reset.sync) this.bootstrap = undefined
+    this.finishGraphSync(reset.sync, snapshotVersion)
+    if (reset.saved) this.handleDraftSaved(reset.saved)
+    this.applyQueuedSaved()
+    if (!this.resolvingEpoch) this.drainQueuedReset(socket)
+  }
+
+  private applyQueuedSaved(): void {
+    const saved = this.queuedSaved
+    if (saved && this.epoch !== undefined && saved.epoch <= this.epoch) {
+      this.queuedSaved = undefined
+      this.handleDraftSaved(saved)
+    }
+  }
+
+  private drainQueuedReset(socket: Socket): void {
+    const queued = this.queuedReset
+    if (!queued) return
+    this.queuedReset = undefined
+    this.handleGraphReset(socket, queued)
   }
 
   private handleDraftSaved(saved: DraftSaved): void {
@@ -1430,26 +1837,33 @@ export class CollaborationManager {
     })
 
     socket.on('graph_sync', (sync: GraphSync) => {
-      try {
-        this.handleGraphSync(socket, sync)
-      } catch (error) {
-        console.error('Error synchronizing workflow graph:', error)
-        this.handleFailure(503)
-      }
+      if (this.socket !== socket) return
+      this.pendingGraphSync = sync
+      this.completeJoin(socket)
     })
     socket.on('graph_update', (update: GraphUpdate) => {
-      if (this.socket === socket && !this.graphSynchronized) this.pendingGraphUpdates.push(update)
+      if (this.socket === socket && (!this.graphSynchronized || this.pendingEpochReset))
+        this.pendingGraphUpdates.push(update)
     })
     socket.on('graph_reset', (reset: GraphReset) => {
+      if (this.socket !== socket) return
       try {
         this.handleGraphReset(socket, reset)
       } catch (error) {
-        console.error('Error resetting workflow graph:', error)
-        this.handleFailure(503)
+        this.handleSyncError(error)
       }
     })
     socket.on('draft_saved', (saved: DraftSaved) => {
-      if (this.socket === socket) this.handleDraftSaved(saved)
+      if (this.socket !== socket) return
+      if (!this.graphSynchronized || this.epoch === undefined || saved.epoch > this.epoch) {
+        const queued = this.queuedSaved
+        if (
+          !queued ||
+          saved.epoch > queued.epoch ||
+          (saved.epoch === queued.epoch && saved.seq > queued.seq)
+        )
+          this.queuedSaved = saved
+      } else if (this.hasJoinedRoom) this.handleDraftSaved(saved)
     })
     socket.on('access_revoked', ({ workflow_id }: { workflow_id: string }) => {
       if (this.socket === socket && workflow_id === this.currentAppId) this.handleFailure(403)

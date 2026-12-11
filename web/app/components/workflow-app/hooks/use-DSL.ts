@@ -34,6 +34,8 @@ const useDSLBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
     meta: { errorToast: false },
     mutationFn: async ({ include, workflowId }: { include: boolean; workflowId?: string }) => {
       if (!appDetail || collaborationManager.isDraftAccessBlocked(appId)) return false
+      if (collaborationManager.hasActiveDraftSession(appId) && !collaborationManager.isConnected())
+        throw new Error('Workflow collaboration is offline or resynchronizing.')
 
       if (!workflowId) {
         let syncFailed = false
@@ -101,6 +103,10 @@ const useDSLBase = (doSyncWorkflowDraft: DoSyncWorkflowDraft) => {
 
   const exportCheck = useCallback(async () => {
     if (!appDetail || collaborationManager.isDraftAccessBlocked(appId)) return
+    if (collaborationManager.hasActiveDraftSession(appId) && !collaborationManager.isConnected()) {
+      toast.error(t(($) => $.exportFailed, { ns: 'app' }))
+      return
+    }
     try {
       const { items } = await queryClient.query(
         consoleQuery.apps.byAppId.workflows.draft.environmentVariables.get.queryOptions({

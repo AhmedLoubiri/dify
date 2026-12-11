@@ -144,6 +144,8 @@ const WorkflowAppWithAdditionalContext = () => {
           viewport={data.graph.viewport}
           crdtEpoch={data.crdt_epoch}
           crdtVersion={data.crdt_version_vector}
+          draftHash={data.hash}
+          draftUpdatedAt={data.updated_at}
         />
         <CollaborationUpgradeModal />
       </FeaturesProvider>

@@ -4,11 +4,16 @@ import { isDefinedError, ORPCError } from '@orpc/client'
 import { useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
+import {
+  localWorkflowCrdtStorage,
+  workflowCrdtDocKey,
+} from '@/app/components/workflow/collaboration/core/local-crdt-storage'
 import { workflowAppIdentityAtom } from '@/app/components/workflow/editor-resource/state'
 import { useStore, useWorkflowStore } from '@/app/components/workflow/store/workflow'
 import { BlockEnum } from '@/app/components/workflow/types'
 import { reportRequestError } from '@/app/query-error-toast'
 import { workspacePermissionKeysAtom } from '@/context/permission-state'
+import { currentWorkspaceIdAtom } from '@/context/workspace-state'
 import { userProfileQueryOptions } from '@/features/account-profile/client'
 import { consoleClient, consoleQuery } from '@/service/console'
 import { fetchAppWorkflowDraft } from '@/service/workflow'
@@ -67,6 +72,7 @@ export const useWorkflowInit = () => {
     select: (data) => data.profile.id,
   })
   const workspacePermissionKeys = useAtomValue(workspacePermissionKeysAtom)
+  const tenantId = useAtomValue(currentWorkspaceIdAtom)
   const appACLCapabilities = useMemo(
     () =>
       getAppACLCapabilities(appDetail.permission_keys, {
@@ -129,6 +135,14 @@ export const useWorkflowInit = () => {
         isDefinedError(error) &&
         error.code === 'draft_workflow_not_exist'
       if (!draftMissing) {
+        if (
+          tenantId &&
+          error instanceof ORPCError &&
+          (error.status === 403 || error.status === 404)
+        )
+          await localWorkflowCrdtStorage
+            .deleteLocalDoc(workflowCrdtDocKey(tenantId, currentUserId, appId), error.status)
+            .catch(() => {})
         // The editor stays on its loading state, so the failure is reported here.
         reportRequestError(error)
         return
@@ -195,6 +209,9 @@ export const useWorkflowInit = () => {
   }, [
     appACLCapabilities.canEdit,
     appDetail,
+    appId,
+    currentUserId,
+    tenantId,
     getWorkflowDraftGraphForCanvas,
     nodesTemplate,
     edgesTemplate,

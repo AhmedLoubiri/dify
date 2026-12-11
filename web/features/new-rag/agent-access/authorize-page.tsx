@@ -76,7 +76,6 @@ export function KnowledgeAgentAuthorizePage() {
   const switchWorkspace = useMutation(
     consoleQuery.workspaces.switch.post.mutationOptions({
       meta: { errorToast: false },
-      onSuccess: () => window.location.reload(),
     }),
   )
   const decide = useMutation(
@@ -170,7 +169,10 @@ export function KnowledgeAgentAuthorizePage() {
             onValueChange={(value) =>
               value &&
               value !== described.workspace.id &&
-              switchWorkspace.mutate({ body: { tenant_id: value } })
+              switchWorkspace.mutate(
+                { body: { tenant_id: value } },
+                { onSuccess: () => window.location.reload() },
+              )
             }
           >
             <SelectTrigger

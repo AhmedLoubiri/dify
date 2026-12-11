@@ -7,8 +7,11 @@ import {
   OAUTH_REGISTRATION_GA_SENT_KEY,
   REGISTRATION_SUCCESS_STORAGE_KEY,
 } from '@/app/components/base/amplitude/registration-session-state'
+import { installLocalCrdtTestBrowser } from '@/app/components/workflow/collaboration/core/__tests__/test-local-crdt-browser'
+import * as workflowStorage from '@/app/components/workflow/collaboration/core/local-crdt-storage'
 import { clearPageLeaveGuards } from '@/utils/page-leave-guard'
 import { logoutMutationOptions } from './common-queries'
+import { consoleQuery } from './console'
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
@@ -93,6 +96,62 @@ describe('logoutMutationOptions', () => {
     })
     expect(replace).toHaveBeenCalledExactlyOnceWith(`/console${redirectTo}`)
   })
+
+  it.each(['logout', 'switch workspace'] as const)(
+    'closes both tabs and wipes workflow drafts after %s succeeds',
+    async (action) => {
+      const Channel = installLocalCrdtTestBrowser()
+      const messages = vi.spyOn(Channel.prototype, 'postMessage')
+      const local = new workflowStorage.LocalCrdtStorage()
+      const sibling = new workflowStorage.LocalCrdtStorage()
+      const docKey = workflowStorage.workflowCrdtDocKey('workspace', 'user', 'app')
+      const stop = vi.fn()
+      const stopSibling = vi.fn()
+      local.watchDoc(docKey, stop)
+      sibling.watchDoc(docKey, stopSibling)
+      await local.replaceSnapshot(
+        { docKey, epoch: 1, snapshot: new Uint8Array(), updatedAt: Date.now() },
+        undefined,
+      )
+      await sibling.readDoc(docKey)
+      vi.spyOn(workflowStorage, 'wipeAllLocalWorkflowCrdtDocs').mockImplementation(() =>
+        local.wipeAllLocalDocs(),
+      )
+      vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+      mocks.request.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            result: 'success',
+            new_tenant: { id: 'other-workspace', name: 'Other workspace' },
+          }),
+          { status: 200 },
+        ),
+      )
+
+      const { result } = renderHook(
+        () => ({
+          logout: useMutation(logoutMutationOptions()),
+          switchWorkspace: useMutation(consoleQuery.workspaces.switch.post.mutationOptions()),
+        }),
+        { wrapper },
+      )
+      try {
+        await act(async () => {
+          if (action === 'logout') await result.current.logout.mutateAsync()
+          else
+            await result.current.switchWorkspace.mutateAsync({
+              body: { tenant_id: 'other-workspace' },
+            })
+        })
+        expect(messages).toHaveBeenCalledWith({ type: 'close-db' })
+        expect(stop).toHaveBeenCalledOnce()
+        expect(stopSibling).toHaveBeenCalledOnce()
+        expect(await indexedDB.databases()).toEqual([])
+      } finally {
+        await local.wipeAllLocalDocs()
+      }
+    },
+  )
 
   it('keeps the session identity and current document when logout fails', async () => {
     mocks.request.mockRejectedValue(new Error('Logout failed'))

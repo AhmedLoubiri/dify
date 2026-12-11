@@ -1,4 +1,5 @@
 import type { ConsolePolicies } from './types'
+import { wipeAllLocalWorkflowCrdtDocs } from '@/app/components/workflow/collaboration/core/local-crdt-storage'
 import { mergePolicies } from './merge'
 
 // No cached data changes, or the owner reconciles the cache itself.
@@ -127,7 +128,16 @@ const namedPolicies: ConsolePolicies = {
     },
     // Both reload the page once they succeed.
     info: { post: skip },
-    switch: { post: skip },
+    switch: {
+      post: {
+        mutationOptions: {
+          meta: { invalidate: false },
+          onSuccess: async () => {
+            await wipeAllLocalWorkflowCrdtDocs()
+          },
+        },
+      },
+    },
   },
   logout: { post: skip },
   refreshToken: { post: skip },

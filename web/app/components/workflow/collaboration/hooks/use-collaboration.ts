@@ -11,17 +11,24 @@ import { editorCollaborationEnabledAtom } from '@/app/components/workflow/editor
 import { collaborationManager } from '../core/collaboration-manager'
 import { CursorService } from '../services/cursor-service'
 
-type CollaborationViewState = {
-  isConnected: boolean
-  onlineUsers: OnlineUser[]
-  cursors: Record<string, CursorPosition>
-  nodePanelPresence: NodePanelPresenceMap
-}
+type CollaborationViewState = Pick<
+  CollaborationState,
+  | 'isConnected'
+  | 'isOffline'
+  | 'localPersistenceUnavailable'
+  | 'epochConflict'
+  | 'onlineUsers'
+  | 'cursors'
+  | 'nodePanelPresence'
+>
 
 type ConnectionParams = Parameters<typeof collaborationManager.connect>
 
 const initialState: CollaborationViewState = {
   isConnected: false,
+  isOffline: false,
+  localPersistenceUnavailable: false,
+  epochConflict: null,
   onlineUsers: [],
   cursors: {},
   nodePanelPresence: {},
@@ -33,6 +40,7 @@ export function useCollaboration(
   reactFlowStore?: ConnectionParams[1],
   workflowStore?: ConnectionParams[2],
   bootstrap?: ConnectionParams[3],
+  docKey?: ConnectionParams[4],
 ) {
   const [state, setState] = useState<CollaborationViewState>(initialState)
 
@@ -60,6 +68,7 @@ export function useCollaboration(
           reactFlowStore,
           workflowStore,
           bootstrap,
+          docKey,
         )
         if (isUnmounted) {
           collaborationManager.disconnect(id)
@@ -73,14 +82,26 @@ export function useCollaboration(
     }
 
     const unsubscribeStateChange = collaborationManager.onStateChange(
-      (newState: Partial<CollaborationState>) => {
-        if (newState.isConnected === false)
-          lastDisconnectReasonRef.current = newState.disconnectReason || newState.error || null
-        if (newState.isConnected === true) lastDisconnectReasonRef.current = null
+      ({
+        isConnected,
+        disconnectReason,
+        error,
+        isOffline,
+        localPersistenceUnavailable,
+        epochConflict,
+      }) => {
+        if (isConnected === false)
+          lastDisconnectReasonRef.current = disconnectReason || error || null
+        if (isConnected === true) lastDisconnectReasonRef.current = null
 
-        if (newState.isConnected === undefined) return
-
-        setState((prev) => ({ ...prev, isConnected: newState.isConnected ?? prev.isConnected }))
+        setState((prev) => ({
+          ...prev,
+          isConnected: isConnected ?? prev.isConnected,
+          isOffline: isOffline ?? prev.isOffline,
+          localPersistenceUnavailable:
+            localPersistenceUnavailable ?? prev.localPersistenceUnavailable,
+          epochConflict: epochConflict === undefined ? prev.epochConflict : epochConflict,
+        }))
       },
     )
 
@@ -111,7 +132,7 @@ export function useCollaboration(
       cursorServiceRef.current?.stopTracking()
       if (connectionId) collaborationManager.disconnect(connectionId)
     }
-  }, [appId, bootstrap, canEdit, reactFlowStore, workflowStore, isCollaborationEnabled])
+  }, [appId, bootstrap, canEdit, docKey, reactFlowStore, workflowStore, isCollaborationEnabled])
 
   const prevIsConnectedRef = useRef(false)
   useEffect(() => {
@@ -143,10 +164,7 @@ export function useCollaboration(
   }, [])
 
   const result = {
-    isConnected: state.isConnected || false,
-    onlineUsers: state.onlineUsers || [],
-    cursors: state.cursors || {},
-    nodePanelPresence: state.nodePanelPresence || {},
+    ...state,
     isEnabled: isCollaborationEnabled && canEdit,
     startCursorTracking,
     stopCursorTracking,
