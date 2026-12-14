@@ -5,7 +5,7 @@ import { SOCKET_URL } from '@/config'
 
 type AckArgs = unknown[]
 
-export const isUnauthorizedAck = (...ackArgs: AckArgs): boolean => {
+const isUnauthorizedAck = (...ackArgs: AckArgs): boolean => {
   const [first, second] = ackArgs
 
   if (second === 401 || first === 401) return true
