@@ -4,6 +4,7 @@ import {
   createCollaborationTestEnvironment,
   createEdge,
   createNode,
+  createServerDoc,
 } from './test-collaboration-session'
 
 const { createSession, setup, cleanup } = createCollaborationTestEnvironment()
@@ -234,6 +235,50 @@ it.each(['undo', 'redo'] as const)(
     expect(a.manager.canUndo()).toBe(true)
   },
 )
+
+it('ignores selection from an old snapshot even on later projections', async () => {
+  const node = createNode('node')
+  const server = createServerDoc([{ ...node, selected: true }])
+  const { manager, state } = await createSession({ server })
+
+  expect(manager.getNodes()[0]).not.toHaveProperty('selected')
+  expect(state.getNodes()[0]).not.toHaveProperty('selected')
+  manager.refreshGraphSynchronously()
+  expect(state.getNodes()[0]?.data).not.toHaveProperty('selected')
+})
+
+it('keeps drag selection and open panels local across remote frames, undo and redo', async () => {
+  const node = createNode('dragged')
+  const other = createNode('other')
+  const { a, b } = await replicas([node, other])
+  const inspected = { ...other, selected: true, data: { ...other.data, selected: true } }
+  b.state.setNodes([node, inspected])
+
+  const endDrag = a.manager.startUndoGroup()
+  for (const x of [20, 40]) {
+    const moved = { ...node, selected: true, position: { x, y: 0 } }
+    a.manager.setNodes(a.state.getNodes(), [moved, other])
+    a.state.setNodes([moved, other])
+    relay(a, b)
+    await vi.runAllTimersAsync()
+    expect(a.server.toJSON().nodes.dragged).not.toHaveProperty('selected')
+    expect(b.state.getNodes()).toMatchObject([{ position: moved.position }, inspected])
+    expect(b.state.getNodes()[0]).not.toHaveProperty('selected')
+    expect(b.state.getNodes()[0]?.data).not.toHaveProperty('selected')
+  }
+  endDrag?.()
+
+  for (const action of ['undo', 'redo'] as const) {
+    expect(a.manager[action]()).toBe(true)
+    expect(a.state.getNodes()[0]?.selected).toBe(true)
+    expect(a.state.getNodes()[0]?.data).not.toHaveProperty('selected')
+    relay(a, b)
+    await vi.runAllTimersAsync()
+    expect(b.state.getNodes()[0]?.position.x).toBe(action === 'undo' ? 0 : 40)
+    expect(b.state.getNodes()[0]?.data).not.toHaveProperty('selected')
+    expect(b.state.getNodes()[1]).toMatchObject(inspected)
+  }
+})
 
 it('undoes grouped drag and resize gestures one gesture at a time', async () => {
   const origin = { ...createNode('node'), width: 280, height: 160 }

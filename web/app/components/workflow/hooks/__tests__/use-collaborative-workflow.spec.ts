@@ -13,8 +13,12 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('../../collaboration/core/collaboration-manager', () => ({ collaborationManager: mocks }))
 
-const oldNode = createNode({ id: 'old-node', data: { title: 'Old', selected: true } })
-const newNode = createNode({ id: 'new-node', data: { title: 'New', selected: true } })
+const oldNode = createNode({
+  id: 'old-node',
+  selected: false,
+  data: { title: 'Old', selected: true },
+})
+const newNode = createNode({ id: 'new-node', selected: true, data: { title: 'New' } })
 const oldEdge = createEdge({
   id: 'old-edge',
   source: 'old-node',
@@ -69,6 +73,8 @@ it('updates the local graph while stripping selection state from broadcasts', as
   const [before, after, options] = mocks.setNodes.mock.calls[0]!
   expect(before).toMatchObject([{ id: 'old-node', data: { title: 'Old' } }, { id: 'target' }])
   expect(after).toMatchObject([{ id: 'new-node', data: { title: 'New' } }])
+  expect(before[0]).not.toHaveProperty('selected')
+  expect(after[0]).not.toHaveProperty('selected')
   expect(before[0].data).not.toHaveProperty('selected')
   expect(after[0].data).not.toHaveProperty('selected')
   expect(options).toEqual({ undoGroupKey: 'title' })

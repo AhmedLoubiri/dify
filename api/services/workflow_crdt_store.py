@@ -20,7 +20,6 @@ _REQUIRED_NODE_FIELDS = ("id", "type", "position", "sourcePosition", "targetPosi
 _OPTIONAL_NODE_FIELDS = (
     "width",
     "height",
-    "selected",
     "parentId",
     "positionAbsolute",
     "extent",
@@ -179,11 +178,16 @@ def _backfill_node_data(doc: LoroDoc, before: ProjectedGraph, after: Mapping[str
     return doc.export(ExportMode.Updates(version)) if doc.oplog_vv.distance_between(version) else None
 
 
-def _project_children(node: GraphItem, children: Sequence[GraphItem]) -> GraphItem:
-    """Reconcile a parent's child references, keeping the order of surviving entries."""
+def _project_node(node: GraphItem, children: Sequence[GraphItem]) -> GraphItem:
+    """Omit legacy editor selection and reconcile child order without mutating the source node."""
+    if "selected" in node:
+        node = {key: value for key, value in node.items() if key != "selected"}
     data = node.get("data")
     if not isinstance(data, dict):
         return {**node, "data": {}}
+    if "selected" in data:
+        data = {key: value for key, value in data.items() if key != "selected"}
+        node = {**node, "data": data}
 
     current = data.get("_children")
     if current is None and data.get("type") not in ("iteration", "loop"):
@@ -230,7 +234,7 @@ def project_valid_graph(raw_nodes: Sequence[GraphItem], raw_edges: Sequence[Grap
             children = children_by_parent.get(node_id, ())
             reachable.extend(children)
             valid_ids.add(node_id)
-            projected_nodes.append(_project_children(node, children))
+            projected_nodes.append(_project_node(node, children))
 
     return {
         "nodes": projected_nodes,

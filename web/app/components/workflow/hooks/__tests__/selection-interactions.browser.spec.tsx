@@ -79,7 +79,14 @@ function SelectionCanvas({
   useLayoutEffect(() => onCanvasReady(canvas), [onCanvasReady, canvas])
   const menuRef = useRef<ContextMenuActions>(null)
   const selection = useSelectionInteractions()
-  const { handleNodesCopy, handleNodesDelete, handleHistoryBack } = useNodesInteractions()
+  const {
+    handleNodesCopy,
+    handleNodesDelete,
+    handleHistoryBack,
+    handleNodeDragStart,
+    handleNodeDrag,
+    handleNodeDragStop,
+  } = useNodesInteractions()
   return (
     <>
       <button type="button" onClick={() => handleNodesCopy()}>
@@ -108,6 +115,9 @@ function SelectionCanvas({
             selectionOnDrag
             panOnDrag={false}
             defaultViewport={{ x: 0, y: 0, zoom: 1 }}
+            onNodeDragStart={handleNodeDragStart}
+            onNodeDrag={handleNodeDrag}
+            onNodeDragStop={handleNodeDragStop}
             onSelectionStart={selection.handleSelectionStart}
             onSelectionChange={selection.handleSelectionChange}
             onSelectionDrag={selection.handleSelectionDrag}
@@ -183,8 +193,8 @@ async function setup(collaborative = false) {
       </NuqsTestingAdapter>
     </NavigationProvider>,
   )
-  if (collaborative) await connectCollaborativeCanvas(canvas!)
-  return { screen, write }
+  const session = collaborative ? await connectCollaborativeCanvas(canvas!) : undefined
+  return { screen, write, session }
 }
 afterEach(() => vi.restoreAllMocks())
 
@@ -239,8 +249,27 @@ it('copies only the boxed nodes and connecting edge, moves the group, and clears
   expect(write).toHaveBeenCalledTimes(2)
 })
 
+it('shares positions without the selection React Flow creates during repeated drags', async () => {
+  const { screen, session } = await setup(true)
+  const canvas = screen.getByRole('region', { name: 'Workflow selection' })
+  const first = screen.getByRole('button', { name: 'First' })
+  await expect.element(first).toBeVisible()
+  const sharedNode = () => session!.server.toJSON().nodes.one
+
+  for (const x of [100, 160]) {
+    await userEvent.dragAndDrop(canvas, canvas, {
+      sourcePosition: { x: x + 30, y: 115 },
+      targetPosition: { x: x + 90, y: 115 },
+      steps: 8,
+    })
+    await expect.poll(() => sharedNode().position.x).toBeCloseTo(x + 60, 0)
+    expect(sharedNode()).not.toHaveProperty('selected')
+    expect(sharedNode().data).not.toHaveProperty('selected')
+  }
+})
+
 it('undoes a native group drag and batch deletion one action at a time', async () => {
-  const { screen } = await setup(true)
+  const { screen, session } = await setup(true)
   const canvas = screen.getByRole('region', { name: 'Workflow selection' })
   const first = screen.getByRole('button', { name: 'First' })
   const second = screen.getByRole('button', { name: 'Second' })
@@ -264,6 +293,10 @@ it('undoes a native group drag and batch deletion one action at a time', async (
     steps: 8,
   })
   await expect.poll(() => positions()[0]!.x - before[0]!.x).toBeCloseTo(50, 0)
+  await expect.poll(() => session!.server.toJSON().nodes.one.position.x).toBeCloseTo(150, 0)
+  const shared = session!.server.toJSON().nodes
+  expect(shared.one).not.toHaveProperty('selected')
+  expect(shared.two).not.toHaveProperty('selected')
   await undo.click()
   await expect.poll(positions).toEqual(before)
   expect(collaborationManager.canUndo()).toBe(false)

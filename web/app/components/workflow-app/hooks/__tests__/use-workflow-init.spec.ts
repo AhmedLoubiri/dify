@@ -21,13 +21,18 @@ const mockSyncWorkflowDraft = vi.fn()
 
 let appDetail: AppDetailWithSite
 
-const renderHook = <Result>(callback: () => Result, initialStoreState?: Partial<Shape>) => {
+const renderHook = <Result>(
+  callback: () => Result,
+  initialStoreState?: Partial<Shape>,
+  collaborationEnabled = false,
+) => {
   const queryClient = createAccountProfileQueryClient({ id: 'user-1' })
   seedAppDetail(queryClient, appDetail)
   return renderWorkflowHook(callback, {
     resource: {
       kind: 'app',
       appId: 'app-1',
+      collaborationEnabled,
       mode: appDetail.mode === 'advanced-chat' ? 'advanced-chat' : 'workflow',
     },
     queryClient,
@@ -142,6 +147,23 @@ describe('useWorkflowInit', () => {
     mockFetchWorkflowDraft.mockRejectedValueOnce(notExistError())
     mockSyncWorkflowDraft.mockReset()
   })
+
+  it.each([true, false])(
+    'discards saved selection only for collaborative drafts (collaboration enabled: %s)',
+    async (collaborationEnabled) => {
+      const node = { id: 'start', selected: true, data: { type: BlockEnum.Start, selected: true } }
+      mockFetchWorkflowDraft.mockReset().mockResolvedValue({
+        ...draftResponse,
+        graph: { nodes: [node], edges: [] },
+      })
+
+      const { result } = renderHook(() => useWorkflowInit(), undefined, collaborationEnabled)
+      await waitFor(() => expect(result.current.isLoading).toBe(false))
+      expect(result.current.data?.graph.nodes).toEqual([
+        collaborationEnabled ? { id: 'start', data: { type: BlockEnum.Start } } : node,
+      ])
+    },
+  )
 
   it.each([undefined, { x: 120, y: -80, zoom: 0.75 }])(
     'should preserve the initial draft viewport as %j',

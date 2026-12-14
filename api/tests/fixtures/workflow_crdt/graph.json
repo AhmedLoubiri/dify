@@ -1,7 +1,7 @@
 {
   "nodes": [
     {
-      "id": "start", "type": "custom", "position": { "x": 0, "y": 0 },
+      "id": "start", "type": "custom", "position": { "x": 0, "y": 0 }, "selected": true,
       "data": {
         "type": "start", "title": "Start", "desc": "", "selected": true, "_isTempNode": true,
         "variables": [{ "variable": "query", "label": "Query", "type": "text-input", "required": true }]

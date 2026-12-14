@@ -493,9 +493,6 @@ export class CollaborationManager {
     if (node.height === undefined) container.delete('height')
     else container.set('height', node.height)
 
-    if (node.selected === undefined) container.delete('selected')
-    else container.set('selected', node.selected)
-
     const optionalProps: Array<keyof Node> = [
       'parentId',
       'positionAbsolute',
@@ -1041,7 +1038,7 @@ export class CollaborationManager {
     return nodesMap.keys().map((id) => {
       const value = nodesMap.get(id)
       const node = (value instanceof LoroMap ? value.toJSON() : value) as Node
-      return { ...node, data: node.data || {} }
+      return sanitizeNodeForBroadcast({ ...node, data: node.data || {} })
     })
   }
 
@@ -1459,10 +1456,10 @@ export class CollaborationManager {
         for (const [key, value] of getLocalNodeDataEntries(data, localNode.data)) {
           if (key === 'selected' || !(key in dataRecord)) dataRecord[key] = value
         }
-        if (!Object.hasOwn(dataRecord, 'selected') && localNode.selected !== undefined)
-          data.selected = localNode.selected
       }
-      return { ...node, data }
+      const merged = { ...node, data }
+      if (localNode?.selected !== undefined) merged.selected = localNode.selected
+      return merged
     })
   }
 

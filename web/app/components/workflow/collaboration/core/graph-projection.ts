@@ -46,10 +46,15 @@ export function projectValidGraph(rawNodes: Node[], rawEdges: Edge[]) {
 }
 
 export function sanitizeNodeForBroadcast(node: Node): Node {
-  if (!node.data || !Object.hasOwn(node.data, 'selected')) return node
+  const hasPanelSelection = node.data && Object.hasOwn(node.data, 'selected')
+  if (!Object.hasOwn(node, 'selected') && !hasPanelSelection) return node
 
-  const { selected: _selected, ...data } = node.data
-  return { ...node, data }
+  const { selected: _selected, ...shared } = node
+  if (hasPanelSelection) {
+    const { selected: _panelSelected, ...data } = node.data
+    shared.data = data
+  }
+  return shared
 }
 
 export function sanitizeEdgeForBroadcast(edge: Edge): Edge {

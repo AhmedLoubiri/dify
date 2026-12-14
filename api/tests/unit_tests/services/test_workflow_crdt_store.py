@@ -381,6 +381,24 @@ def test_sync_payload_resets_a_stale_or_invalid_client(epoch: int | None, versio
     assert _load_doc(snapshot).get_deep_value() == doc.get_deep_value()
 
 
+def test_project_ignores_legacy_node_selection_without_rewriting_the_snapshot() -> None:
+    """Loading an old snapshot must preserve its history but omit editor selection from the draft."""
+    doc = build_loro_doc_from_graph(_graph())
+    start = doc.get_by_str_path("nodes/start")
+    assert isinstance(start, ValueOrContainer.Container)
+    assert isinstance(start.container, LoroMap)
+    start.container.insert("selected", True)
+    _start_data(doc).insert("selected", True)
+    restored = _load_doc(doc.export(ExportMode.Snapshot()))
+    before = restored.get_deep_value()
+
+    projected = export_graph_from_loro_doc(restored)
+
+    assert "selected" not in projected["nodes"][0]
+    assert projected["nodes"][0]["data"] == {"title": "Start", "type": "start"}
+    assert restored.get_deep_value() == before
+
+
 def test_project_empty_doc_without_registering_root_containers() -> None:
     """An unseeded document materializes an empty graph without creating Loro containers."""
     doc = LoroDoc()

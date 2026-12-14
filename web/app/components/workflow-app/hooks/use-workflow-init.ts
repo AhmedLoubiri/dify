@@ -4,6 +4,7 @@ import { isDefinedError, ORPCError } from '@orpc/client'
 import { useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { sanitizeNodeForBroadcast } from '@/app/components/workflow/collaboration/core/graph-projection'
 import {
   localWorkflowCrdtStorage,
   workflowCrdtDocKey,
@@ -63,7 +64,7 @@ export const useWorkflowInit = () => {
   const queryClient = useQueryClient()
   const workflowStore = useWorkflowStore()
   const { nodes: nodesTemplate, edges: edgesTemplate } = useWorkflowTemplate()
-  const { appId } = useAtomValue(workflowAppIdentityAtom)
+  const { appId, collaborationEnabled } = useAtomValue(workflowAppIdentityAtom)
   const { data: appDetail } = useSuspenseQuery(
     consoleQuery.apps.byAppId.get.queryOptions({ input: { params: { app_id: appId } } }),
   )
@@ -98,10 +99,13 @@ export const useWorkflowInit = () => {
   const handleGetInitialWorkflowData = useCallback(async (): Promise<void> => {
     try {
       const res = await fetchAppWorkflowDraft(appDetail.id)
+      const graph = collaborationEnabled
+        ? { ...res.graph, nodes: res.graph.nodes.map(sanitizeNodeForBroadcast) }
+        : res.graph
       const initialData = {
         ...res,
         graph: {
-          ...getWorkflowDraftGraphForCanvas(res.graph, {
+          ...getWorkflowDraftGraphForCanvas(graph, {
             localStartPlaceholderNodes: nodesTemplate,
           }),
           // Let the canvas fit the nodes when no saved viewport exists.
@@ -127,7 +131,7 @@ export const useWorkflowInit = () => {
         conversationVariables: initialData.conversation_variables || [],
         isWorkflowDataLoaded: true,
       })
-      setSyncWorkflowDraftHash(initialData.hash, res.graph)
+      setSyncWorkflowDraftHash(initialData.hash, graph)
       setIsLoading(false)
     } catch (error: unknown) {
       const draftMissing =
@@ -210,6 +214,7 @@ export const useWorkflowInit = () => {
     appACLCapabilities.canEdit,
     appDetail,
     appId,
+    collaborationEnabled,
     currentUserId,
     tenantId,
     getWorkflowDraftGraphForCanvas,
