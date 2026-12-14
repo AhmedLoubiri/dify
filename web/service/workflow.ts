@@ -4,7 +4,12 @@ import type {
 } from '@dify/contracts/api/console/apps/types.gen'
 import type { EditorResource } from '@/app/components/workflow/editor-resource/resource'
 import type { ConversationVariable, EnvironmentVariable } from '@/app/components/workflow/types'
-import type { FetchWorkflowDraftResponse, HumanInputFormData, VarInInspect } from '@/types/workflow'
+import type {
+  FetchWorkflowDraftResponse,
+  HumanInputFormData,
+  VarInInspect,
+  WorkflowDraftCursor,
+} from '@/types/workflow'
 import { zConsoleHumanInputV2SubmitPayload } from '@dify/contracts/api/console/form/zod.gen'
 import { consoleClient } from './console'
 
@@ -16,7 +21,7 @@ export type EnvironmentVariablePatch = {
 export const fetchAppWorkflowDraft = (appId: string) => {
   return consoleClient.apps.byAppId.workflows.draft.get({
     params: { app_id: appId },
-  }) as Promise<FetchWorkflowDraftResponse>
+  }) as Promise<FetchWorkflowDraftResponse & WorkflowDraftCursor>
 }
 
 export const fetchPipelineWorkflowDraft = (pipelineId: string) => {

@@ -44,11 +44,11 @@ def initialize_draft_crdt(session: Session, *, app_id: str, tenant_id: str) -> C
     return build_crdt_store(SQLAlchemyWorkflowCrdtRepository(session)).get_or_init_state(app_id, tenant_id=tenant_id)
 
 
-def reset_draft_crdt(session: Session, draft: Workflow) -> DraftGraphReset | None:
+def reset_draft_crdt(session: Session, draft: Workflow) -> DraftGraphReset:
     """Stage a new epoch from the final Workflow/Chatflow graph in the caller's write transaction.
 
     The caller owns the draft lock or its initial insert. The prior WAL and causal pending updates
-    are discarded atomically. With v2 disabled, only apps with an existing checkpoint are reset.
+    are discarded atomically. Publish the returned reset only after the transaction commits.
     """
     repository = SQLAlchemyWorkflowCrdtRepository(session)
     session.flush()

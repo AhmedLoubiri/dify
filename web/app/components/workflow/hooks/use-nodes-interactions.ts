@@ -779,8 +779,7 @@ export const useNodesInteractions = () => {
           (edge) => !connectedEdges.some((connectedEdge) => connectedEdge.id === edge.id),
         )
       })
-      if (!setGraph(newNodes, newEdges, true, { source: 'nodes:perform-batch-cascade-delete' }))
-        return
+      if (!setGraph(newNodes, newEdges)) return
       handleSyncWorkflowDraft()
 
       if (currentNode.type === CUSTOM_NOTE_NODE) {

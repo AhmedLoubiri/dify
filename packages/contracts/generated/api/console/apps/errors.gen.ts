@@ -578,6 +578,14 @@ const zDraftWorkflowNotSyncError = /* @__PURE__ */ (() =>
     }),
   ))()
 
+const zClientUpgradeRequiredError = /* @__PURE__ */ (() =>
+  zErrorResponse.and(
+    z.object({
+      code: z.literal('client_upgrade_required'),
+      status: z.literal(426),
+    }),
+  ))()
+
 const zAgentSoulLockedError = /* @__PURE__ */ (() =>
   zErrorResponse.and(
     z.object({
@@ -1558,6 +1566,7 @@ export const get92Errors = {
 
 export const post72Errors = {
   app_not_found: { status: 404, data: zAppNotFoundError },
+  client_upgrade_required: { status: 426, data: zClientUpgradeRequiredError },
   draft_workflow_not_sync: { status: 409, data: zDraftWorkflowNotSyncError },
 }
 

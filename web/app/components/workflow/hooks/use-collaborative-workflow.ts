@@ -13,11 +13,7 @@ export const useCollaborativeWorkflow = () => {
   const { setNodes: collabSetNodes, setEdges: collabSetEdges } = collaborationManager
 
   const setNodes = useCallback(
-    (
-      newNodes: Node[],
-      shouldBroadcast: boolean = true,
-      options: GraphMutationOptions | string = 'use-collaborative-workflow:setNodes',
-    ) => {
+    (newNodes: Node[], shouldBroadcast: boolean = true, options?: GraphMutationOptions) => {
       const { getNodes, setNodes: reactFlowSetNodes } = store.getState()
       const oldNodes = getNodes()
       if (shouldBroadcast) {

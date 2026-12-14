@@ -1,4 +1,5 @@
 import type {
+  DraftWorkflowResponse,
   WorkflowDraftVariableResponse,
   WorkflowDraftVariableWithoutValueResponse,
 } from '@dify/contracts/api/console/apps/types.gen'
@@ -136,9 +137,9 @@ type VersionEnvironment = {
   name: string
 }
 
+export type WorkflowDraftCursor = Pick<DraftWorkflowResponse, 'crdt_epoch' | 'crdt_version_vector'>
+
 export type FetchWorkflowDraftResponse = {
-  crdt_epoch?: number | null
-  crdt_version_vector?: string | null
   id: string
   graph: {
     nodes: Node[]

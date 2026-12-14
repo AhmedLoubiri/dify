@@ -108,6 +108,7 @@ from services.trigger.debug_service import TriggerDebugEvent
 from services.workflow.reference import WorkflowRef
 from services.workflow.tool_credentials import WorkflowToolEndUserAuthError
 from services.workflow_crdt_service import initialize_draft_crdt
+from services.workflow_crdt_store import CrdtState
 from services.workflow_service import DraftWorkflowDeletionError, WorkflowInUseError, WorkflowService
 from services.workflow_variable_reference_validator import advisory_variable_reference_warning
 
@@ -145,8 +146,8 @@ class SyncEnvironmentVariablePatchPayload(BaseModel):
 class SyncDraftWorkflowPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    graph: dict[str, Any] | None = None
-    features: dict[str, Any] = Field(default_factory=dict)
+    graph: dict[str, Any]
+    features: dict[str, Any]
     hash: str | None = None
     force: bool = Field(default=False, strict=True, description="Explicitly confirm saving an empty workflow graph.")
     is_collaborative: bool = Field(default=False, alias="_is_collaborative")
@@ -154,16 +155,6 @@ class SyncDraftWorkflowPayload(BaseModel):
     conversation_variables: list[dict[str, Any]] = Field(
         default_factory=list,
     )
-
-    @model_validator(mode="after")
-    def validate_write_shape(self) -> Self:
-        """Allow a standalone variable patch and require the full shape for graph saves."""
-        if self.graph is None:
-            if self.environment_variable_patch is None or self.force or self.features or self.conversation_variables:
-                raise ValueError("A graph is required for a workflow save.")
-        elif "features" not in self.model_fields_set:
-            raise ValueError("Features are required for a workflow graph save.")
-        return self
 
 
 class BaseWorkflowRunPayload(BaseModel):
@@ -342,10 +333,23 @@ class SyncDraftWorkflowResponse(ResponseModel):
 
 
 class DraftWorkflowResponse(WorkflowResponse):
-    """Draft fields with the optional v2 collaboration bootstrap cursor."""
+    """An app draft and the collaboration cursor for its graph."""
 
-    crdt_epoch: int | None = None
-    crdt_version_vector: str | None = None
+    crdt_epoch: int
+    crdt_version_vector: str
+
+
+class _DraftWorkflowResponseSource(WorkflowResponseSource):
+    def __init__(self, workflow: Workflow, *, session: Session, checkpoint: CrdtState) -> None:
+        """Expose the locked draft's cursor and projected agent bindings without changing the stored graph."""
+        from services.agent.workflow_publish_service import WorkflowAgentPublishService
+
+        super().__init__(workflow, session=session)
+        self.graph_dict = WorkflowAgentPublishService.project_draft_bindings_to_graph(
+            session=session, draft_workflow=workflow
+        )
+        self.crdt_epoch = checkpoint.epoch
+        self.crdt_version_vector = base64.b64encode(checkpoint.version_vector).decode("ascii")
 
 
 class WorkflowRestoreResponse(ResponseModel):
@@ -491,8 +495,7 @@ class DraftWorkflowApi(Resource):
     @with_session
     @get_app_model(mode=[AppMode.ADVANCED_CHAT, AppMode.WORKFLOW])
     def get(self, session: Session, app_model: App):
-        """Return the projected draft and its checkpoint cursor for a v2 editor."""
-        # fetch draft workflow by app_model
+        """Return the admitted app's projected draft and cursor, or reject a missing draft."""
         workflow_service = WorkflowService()
         workflow = workflow_service.get_draft_workflow(app_model=app_model, session=session)
 
@@ -500,21 +503,9 @@ class DraftWorkflowApi(Resource):
             raise DraftWorkflowNotExist()
 
         checkpoint = initialize_draft_crdt(session, app_id=app_model.id, tenant_id=app_model.tenant_id)
-        from services.agent.workflow_publish_service import WorkflowAgentPublishService
-
-        # Return workflow with response-only Agent node job projection so the
-        # front-end can treat draft graph node data as the editing source.
-        response = WorkflowResponse.model_validate(
-            WorkflowResponseSource(workflow, session=session), from_attributes=True
-        ).model_dump(mode="json")
-        response["graph"] = WorkflowAgentPublishService.project_draft_bindings_to_graph(
-            session=session,
-            draft_workflow=workflow,
+        return dump_response(
+            DraftWorkflowResponse, _DraftWorkflowResponseSource(workflow, session=session, checkpoint=checkpoint)
         )
-        if checkpoint is not None:
-            response["crdt_epoch"] = checkpoint.epoch
-            response["crdt_version_vector"] = base64.b64encode(checkpoint.version_vector).decode("ascii")
-        return response
 
     @error_responses(DraftWorkflowNotSync, CollaborationClientUpgradeRequired)
     @setup_required
@@ -535,7 +526,7 @@ class DraftWorkflowApi(Resource):
     @edit_permission_required
     @rbac_permission_required(RBACCheck(RBACPermission.APP_VIEW_LAYOUT, PlainApp()))
     def post(self, current_user: Account, app_model: App):
-        """Apply a draft replacement or variable patch for the admitted editor."""
+        """Save a full draft, rejecting stale collaborative autosaves and unconfirmed clears."""
         content_type = request.headers.get("Content-Type", "")
 
         if "application/json" in content_type:
@@ -552,8 +543,8 @@ class DraftWorkflowApi(Resource):
             abort(415)
 
         graph = args_model.graph
-        empty_graph = graph is not None and graph.get("nodes") == [] and graph.get("edges") == []
-        if args_model.is_collaborative and graph is not None and not (args_model.force and empty_graph):
+        empty_graph = graph.get("nodes") == [] and graph.get("edges") == []
+        if args_model.is_collaborative and not (args_model.force and empty_graph):
             raise CollaborationClientUpgradeRequired()
         if empty_graph and not args_model.force:
             raise InvalidArgumentError(description="Saving an empty workflow requires force=true.")
@@ -573,35 +564,25 @@ class DraftWorkflowApi(Resource):
                     for obj in environment_variable_upsert_mappings
                 ]
                 deleted_environment_variable_ids = environment_variable_patch.deleted_environment_variable_ids
-            if graph is None:
-                assert environment_variable_upserts is not None
-                workflow = workflow_service.patch_draft_workflow_environment_variables(
-                    app_model=app_model,
-                    environment_variables=environment_variable_upserts,
-                    deleted_environment_variable_ids=deleted_environment_variable_ids,
-                    account=current_user,
-                    session=db.session(),
-                )
-            else:
-                conversation_variables = [
-                    variable_factory.build_conversation_variable_from_mapping(obj)
-                    for obj in args_model.conversation_variables
-                ]
-                workflow = workflow_service.sync_draft_workflow(
-                    app_model=app_model,
-                    graph=graph,
-                    features=args_model.features,
-                    unique_hash=args_model.hash,
-                    account=current_user,
-                    environment_variables=[],
-                    conversation_variables=conversation_variables,
-                    session=db.session(),
-                    environment_variable_upserts=environment_variable_upserts,
-                    deleted_environment_variable_ids=deleted_environment_variable_ids,
-                    preserve_environment_variables=True,
-                    graph_only=args_model.is_collaborative,
-                    serialize_creation=True,
-                )
+            conversation_variables = [
+                variable_factory.build_conversation_variable_from_mapping(obj)
+                for obj in args_model.conversation_variables
+            ]
+            workflow = workflow_service.sync_draft_workflow(
+                app_model=app_model,
+                graph=graph,
+                features=args_model.features,
+                unique_hash=args_model.hash,
+                account=current_user,
+                environment_variables=[],
+                conversation_variables=conversation_variables,
+                session=db.session(),
+                environment_variable_upserts=environment_variable_upserts,
+                deleted_environment_variable_ids=deleted_environment_variable_ids,
+                preserve_environment_variables=True,
+                graph_only=args_model.is_collaborative,
+                serialize_creation=True,
+            )
         except WorkflowHashNotEqualError as caught_error:
             raise DraftWorkflowNotSync() from caught_error
         except WorkflowDraftInitializationBusyError as exc:

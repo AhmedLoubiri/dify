@@ -2,7 +2,6 @@ import type { AppDetailWithSite } from '@dify/contracts/api/console/apps/types.g
 import type { InjectWorkflowStoreSliceFn, Shape } from '@/app/components/workflow/store/workflow'
 import type { Node } from '@/app/components/workflow/types'
 import type { EventEmitterValue } from '@/context/event-emitter'
-import type { FetchWorkflowDraftResponse } from '@/types/workflow'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { NuqsTestingAdapter } from 'nuqs/adapters/testing'
@@ -18,7 +17,6 @@ import {
 import { createSocket } from '@/app/components/workflow/collaboration/core/__tests__/test-socket'
 import { collaborationManager } from '@/app/components/workflow/collaboration/core/collaboration-manager'
 import { localWorkflowCrdtStorage } from '@/app/components/workflow/collaboration/core/local-crdt-storage'
-import * as websocketManager from '@/app/components/workflow/collaboration/core/websocket-manager'
 import { DSL_EXPORT_CHECK } from '@/app/components/workflow/constants'
 import { ChatVarType } from '@/app/components/workflow/panel/chat-variable-panel/type'
 import { BlockEnum } from '@/app/components/workflow/types'
@@ -39,7 +37,10 @@ import {
 import { createDeferred } from '@/test/deferred'
 import { captureDownloads } from '@/test/download'
 import { createAppDetailFixture } from '@/test/fixtures/app'
-import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
+import {
+  createDraftWorkflowResponseFixture,
+  createWorkflowResponseFixture,
+} from '@/test/fixtures/workflow-response'
 import { AppACLPermission } from '@/utils/permission'
 import { loadYaml } from '@/utils/yaml'
 import { createWorkflowSlice } from '../../store/workflow/workflow-slice'
@@ -107,10 +108,9 @@ const events = {
 const initialNodes = [
   createStartNode({ id: 'start', data: { title: 'Workflow entry', variables: [] } }),
 ]
-const draft = (
-  overrides: Partial<FetchWorkflowDraftResponse> = {},
-): FetchWorkflowDraftResponse => ({
-  ...createWorkflowResponseFixture(),
+type AppDraft = Awaited<ReturnType<typeof api.fetchDraft>>
+const draft = (overrides: Partial<AppDraft> = {}): AppDraft => ({
+  ...createDraftWorkflowResponseFixture(),
   conversation_variables: [],
   environment_variables: [],
   rag_pipeline_variables: [],
@@ -320,7 +320,6 @@ it.each([426, 503])(
     const user = userEvent.setup()
     const reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
     onTestFinished(() => reload.mockRestore())
-    vi.spyOn(websocketManager, 'isDefaultSocketUrl').mockReturnValue(false)
     const transport = useRealCollaborationTransport()
     await renderMain()
     await waitFor(() => expect(socketIo).toHaveBeenCalled())
@@ -465,8 +464,8 @@ it('updates metadata after a workflow event while keeping graph updates on the s
 })
 
 it('ignores an older environment refresh that resolves after the latest update', async () => {
-  const first = createDeferred<FetchWorkflowDraftResponse>()
-  const second = createDeferred<FetchWorkflowDraftResponse>()
+  const first = createDeferred<AppDraft>()
+  const second = createDeferred<AppDraft>()
   api.fetchDraft.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
   const { store } = await renderMain()
   const older = updateVars()
@@ -487,8 +486,8 @@ it('ignores an older environment refresh that resolves after the latest update',
 
 async function startTwoEnvironmentRefreshes() {
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  const first = createDeferred<FetchWorkflowDraftResponse>()
-  const second = createDeferred<FetchWorkflowDraftResponse>()
+  const first = createDeferred<AppDraft>()
+  const second = createDeferred<AppDraft>()
   api.fetchDraft.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
   const { store } = await renderMain()
   const older = updateVars()
@@ -737,7 +736,7 @@ it('writes the onboarding entry through the collaborative graph', async () => {
   expect(collabSetNodes).toHaveBeenCalledWith(
     [],
     [expect.objectContaining({ data: expect.objectContaining({ type: BlockEnum.Start }) })],
-    expect.any(String),
+    undefined,
   )
   expect(collabSetEdges).toHaveBeenCalledWith([], [], undefined)
 })

@@ -39,7 +39,7 @@ import {
   sanitizeNodeForBroadcast,
 } from './graph-projection'
 import { localWorkflowCrdtStorage } from './local-crdt-storage'
-import { emitWithAuthGuard, isDefaultSocketUrl, webSocketClient } from './websocket-manager'
+import { emitWithAuthGuard, webSocketClient } from './websocket-manager'
 
 const externalAgentSingleRunFields = new Set([
   '_singleRunningStatus',
@@ -84,7 +84,6 @@ type ReactFlowStore = {
 }
 
 export type GraphMutationOptions = {
-  source?: string
   origin?: string
   undoGroupKey?: string
 }
@@ -110,8 +109,8 @@ type WorkflowStore = Pick<StoreApi<Shape>, 'getState' | 'subscribe'> & {
 }
 
 export type DraftBootstrap = Graph & {
-  epoch?: number | null
-  version?: string | null
+  epoch?: number
+  version?: string
   hash?: string
   updatedAt?: number
 }
@@ -185,7 +184,6 @@ export class CollaborationManager {
   private joinRetry: ReturnType<typeof setTimeout> | undefined
   private graphSynchronized = false
   private hasJoinedRoom = false
-  private localDraftFallbackActive = false
   private hasCanonicalDoc = false
   private crdtGeneration = 0
   private epoch: number | undefined
@@ -245,8 +243,6 @@ export class CollaborationManager {
                 () => this.joinWorkflow(socket, forceSnapshot),
                 JOIN_TIMEOUT,
               )
-            } else if (error || status === 503) {
-              this.handleUnavailable(socket)
             } else {
               this.handleFailure(status)
             }
@@ -641,15 +637,11 @@ export class CollaborationManager {
   setNodes = (
     oldNodes: Node[],
     newNodes: Node[],
-    options: GraphMutationOptions | string = {},
+    { origin = 'user', undoGroupKey }: GraphMutationOptions = {},
   ): void => {
     if (!this.doc || !this.canWriteGraph()) return
 
-    const origin = typeof options === 'string' ? 'user' : (options.origin ?? 'user')
-    this.prepareBurstUndoGroup(
-      typeof options === 'string' ? undefined : options.undoGroupKey,
-      origin,
-    )
+    this.prepareBurstUndoGroup(undoGroupKey, origin)
     this.syncNodes(graphNodes(oldNodes), graphNodes(newNodes))
     this.doc.commit({ origin })
     this.emitUndoRedoStateChange()
@@ -831,7 +823,6 @@ export class CollaborationManager {
     this.currentAppId = appId
     this.reactFlowStore = reactFlowStore ?? null
     this.workflowStore = workflowStore
-    workflowStore?.setState({ localDraftFallbackActive: false })
     this.bootstrap =
       bootstrap ??
       (reactFlowStore
@@ -840,7 +831,7 @@ export class CollaborationManager {
             edges: reactFlowStore.getState().getEdges(),
           }
         : undefined)
-    this.epoch = bootstrap?.epoch ?? undefined
+    this.epoch = bootstrap?.epoch
 
     this.unsubscribeWorkflowStore = workflowStore?.subscribe((state, previous) => {
       const mode = selectCanvasSyncMode(state)
@@ -952,7 +943,6 @@ export class CollaborationManager {
     this.bootstrap = undefined
     this.agentProjection.clear()
     this.pendingDraftResourceSaves.clear()
-    this.localDraftFallbackActive = false
     this.hasJoinedRoom = false
     this.joinFailure = null
     this.activeConnections.clear()
@@ -976,23 +966,17 @@ export class CollaborationManager {
   }
 
   hasActiveDraftSession(appId: string): boolean {
-    return (
-      this.currentAppId === appId &&
-      this.hasJoinedRoom &&
-      this.hasCanonicalDoc &&
-      !this.localDraftFallbackActive
-    )
+    return this.currentAppId === appId && this.hasJoinedRoom && this.hasCanonicalDoc
   }
 
   usesServerDraft(appId: string): boolean {
-    return this.currentAppId === appId && !this.localDraftFallbackActive
+    return this.currentAppId === appId
   }
 
-  resyncDraftIfEpochChanged(appId: string, epoch: number | null | undefined): void {
+  resyncDraftIfEpochChanged(appId: string, epoch: number): void {
     const socket = this.socket
     if (
       this.currentAppId === appId &&
-      epoch != null &&
       this.epoch !== undefined &&
       epoch > this.epoch &&
       socket?.connected &&
@@ -1002,12 +986,7 @@ export class CollaborationManager {
       this.joinWorkflow(socket, true)
   }
 
-  updateEpochConflictRevision(
-    appId: string,
-    epoch: number | null | undefined,
-    hash: string,
-    updatedAt: number,
-  ): void {
+  updateEpochConflictRevision(appId: string, epoch: number, hash: string, updatedAt: number): void {
     const conflict = this.epochConflict
     if (this.currentAppId === appId && conflict && conflict.epoch === epoch)
       this.setEpochConflict({ ...conflict, hash, updatedAt })
@@ -1054,10 +1033,6 @@ export class CollaborationManager {
     return this.socket === socket && socket.id === sid ? avatars : {}
   }
 
-  canUseLocalDraftFallback(): boolean {
-    return this.localDraftFallbackActive
-  }
-
   getNodes(): Node[] {
     const nodesMap = this.nodesMap
     if (!nodesMap || (this.hasCanonicalDoc && !this.hasJoinedRoom)) return []
@@ -1081,10 +1056,7 @@ export class CollaborationManager {
   }
 
   isGraphReady(): boolean {
-    return (
-      this.localDraftFallbackActive ||
-      (this.hasJoinedRoom && this.hasCanonicalDoc && !this.joinFailure)
-    )
+    return this.hasJoinedRoom && this.hasCanonicalDoc && !this.joinFailure
   }
 
   canApplyLocalGraphMutation(): boolean {
@@ -1094,22 +1066,6 @@ export class CollaborationManager {
       !this.waitingForSnapshot &&
       (!this.currentAppId || this.isGraphReady())
     )
-  }
-
-  private handleUnavailable(socket: Socket): void {
-    if (this.socket !== socket) return
-
-    if (!this.hasJoinedRoom && isDefaultSocketUrl()) {
-      this.waitingForSnapshot = false
-      this.localDraftFallbackActive = true
-      this.localPersistenceUnavailable = false
-      this.eventEmitter.emit('stateChange', { localPersistenceUnavailable: false })
-      this.workflowStore?.setState({ localDraftFallbackActive: true })
-      this.closeSocket()
-      this.releaseCrdt()
-    } else {
-      this.handleFailure(503)
-    }
   }
 
   private emitGraphReadyState(): void {
@@ -1251,7 +1207,7 @@ export class CollaborationManager {
   }
 
   private emitUndoRedoStateChange(): void {
-    const appId = this.localDraftFallbackActive ? null : this.currentAppId
+    const appId = this.currentAppId
     const canUndo = this.canUndo()
     const canRedo = this.canRedo()
     const previous = this.historyState
@@ -1869,7 +1825,6 @@ export class CollaborationManager {
       if (this.socket !== socket) return
       if (!socket.active && error.message === 'Connection rejected by server')
         this.handleFailure(401)
-      else if (isDefaultSocketUrl() && !this.hasJoinedRoom) this.handleUnavailable(socket)
       else this.eventEmitter.emit('stateChange', { isConnected: false, error: error.message })
     })
   }

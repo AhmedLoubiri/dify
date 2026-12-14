@@ -132,15 +132,16 @@ describe('draft session history', () => {
     expect(result.current.store.getState().nodes.map(({ id }) => id)).toEqual(['local-snapshot'])
   })
 
-  it('uses local history when the initial connection enters single-machine fallback', async () => {
+  it('keeps local history untouched when the initial connection fails', async () => {
     const session = await createSession({
       manager: collaborationManager,
       appId: resource.appId,
       connected: false,
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    session.receive('connect_error', new Error('Local socket unavailable'))
+    session.receive('connect_error', new Error('Socket unavailable'))
     const { result } = renderHistory()
+    vi.useFakeTimers()
     act(() => {
       result.current.store.setState({
         nodes: [createNode({ id: 'local-snapshot' })],
@@ -148,11 +149,13 @@ describe('draft session history', () => {
         workflowHistoryEvent: WorkflowHistoryEvent.NodeAdd,
       })
     })
-    expect(result.current.status).toEqual({ isCollaborative: false, canUndo: true, canRedo: false })
+    expect(result.current.status).toEqual({ isCollaborative: true, canUndo: false, canRedo: false })
     act(() => {
-      result.current.undo()
+      expect(result.current.undo()).toBe(false)
+      result.current.saveStateToHistory(WorkflowHistoryEvent.NodeDragStop)
+      vi.advanceTimersByTime(500)
     })
-    expect(result.current.store.getState().nodes).toEqual([])
-    expect(result.current.status.canRedo).toBe(true)
+    expect(result.current.store.getState().nodes.map(({ id }) => id)).toEqual(['local-snapshot'])
+    expect(result.current.status.canRedo).toBe(false)
   })
 })

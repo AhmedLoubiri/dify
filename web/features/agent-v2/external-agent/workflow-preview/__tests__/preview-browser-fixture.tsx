@@ -27,7 +27,7 @@ import workflow from '@/i18n/locales/en-US/workflow.json'
 import { seedExternalAgentWorkflowQueries } from '@/test/console/external-agent-workflow'
 import { createConsoleQueryWrapper } from '@/test/console/query-data'
 import { apiError } from '@/test/fake-api'
-import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
+import { createDraftWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
 import { createTestNavigation } from '@/test/next-navigation'
 import { createExternalAgentWorkflowPreviewData } from '../defaults'
 import { isExternalAgentWorkflowPreviewData } from '../types'
@@ -208,7 +208,7 @@ export async function renderExternalAgentWorkflow({
 export function createSerializedWorkflowDraftStorage({
   rebindEpoch,
 }: { rebindEpoch?: string } = {}) {
-  let saved = JSON.stringify(createWorkflowResponseFixture())
+  let saved = JSON.stringify(createDraftWorkflowResponseFixture())
   let revision = 0
   const save: typeof consoleClient.apps.byAppId.workflows.draft.post = async ({ body }) => {
     const graph = JSON.parse(JSON.stringify(body.graph)) as WorkflowDataUpdater
@@ -231,7 +231,7 @@ export function createSerializedWorkflowDraftStorage({
         },
       }
     })
-    saved = JSON.stringify(createWorkflowResponseFixture({ graph, hash: `saved-${revision}` }))
+    saved = JSON.stringify(createDraftWorkflowResponseFixture({ graph, hash: `saved-${revision}` }))
     return { result: 'success', hash: `saved-${revision}`, updated_at: 2 }
   }
   const read: typeof consoleClient.apps.byAppId.workflows.draft.get = async () => JSON.parse(saved)

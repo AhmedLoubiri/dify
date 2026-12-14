@@ -179,10 +179,7 @@ export const executeHumanInputV2Migration = async ({
       .filter((node) => originalData.has(node.id))
       .map((node) => [node.id, cloneDeep(node.data)]),
   )
-  const applied = replaceGraph(migratedGraph, {
-    source: 'human-input-v2:migrate',
-    origin: 'sys:migrate',
-  })
+  const applied = replaceGraph(migratedGraph, { origin: 'sys:migrate' })
   if (applied === false) return { status: 'graph-changed' }
 
   try {
@@ -199,7 +196,7 @@ export const executeHumanInputV2Migration = async ({
             : node
         }),
       },
-      { source: 'human-input-v2:migrate-rollback', origin: 'sys:migrate' },
+      { origin: 'sys:migrate' },
     )
     return { status: 'sync-error', error }
   }

@@ -2,7 +2,7 @@ import type { Node } from '@/app/components/workflow/types'
 import type { ExternalAgentWorkflowPreviewNodeData } from '@/features/agent-v2/external-agent/workflow-preview/types'
 import { BlockEnum, NodeRunningStatus } from '@/app/components/workflow/types'
 import { isExternalAgentWorkflowPreviewData } from '@/features/agent-v2/external-agent/workflow-preview/types'
-import * as websocketManager from '../websocket-manager'
+import { webSocketClient } from '../websocket-manager'
 import {
   createCollaborationTestEnvironment,
   createEdge,
@@ -12,7 +12,6 @@ import {
 } from './test-collaboration-session'
 import { createSocket } from './test-socket'
 
-const { webSocketClient } = websocketManager
 const { createSession, connect, transports, setup, cleanup } = createCollaborationTestEnvironment()
 beforeEach(setup)
 afterEach(cleanup)
@@ -115,6 +114,7 @@ it.each([
   [403, 'not_entitled', 'denied'],
   [404, 'app_deleted', 'deleted'],
   [426, 'client_upgrade_required', 'upgrade_required'],
+  [503, 'collaboration_unavailable', 'unavailable'],
 ] as const)('halts the session on a %s join response', async (status, msg, failure) => {
   const cached = createNode('cached')
   const { manager, state, acknowledge } = await createSession({
@@ -127,9 +127,9 @@ it.each([
   acknowledge('user_connect', { msg }, status)
   expect(failures).toHaveBeenLastCalledWith(failure)
   expect(manager.canApplyLocalGraphMutation()).toBe(false)
-  expect(manager.canUseLocalDraftFallback()).toBe(false)
+  expect(manager.usesServerDraft('app-1')).toBe(true)
   expect(webSocketClient.disconnect).toHaveBeenCalledExactlyOnceWith('app-1')
-  expect(state.getNodes()).toEqual(status === 426 ? [cached] : [])
+  expect(state.getNodes()).toEqual(status === 426 || status === 503 ? [cached] : [])
 })
 
 it.each(['access_revoked', 'app_deleted'] as const)(
@@ -155,25 +155,35 @@ it.each(['access_revoked', 'app_deleted'] as const)(
   },
 )
 
-it.each(['connect_error', 'unavailable'] as const)(
-  'allows the local draft on an initial localhost %s',
-  async (failure) => {
-    const initial = createNode('initial')
-    const { manager, receive, acknowledge, workflowStore, state } = await createSession({
-      joined: false,
-      nodes: [initial],
-      preserveEmits: true,
-    })
-    if (failure === 'connect_error') receive('connect_error', new Error('Connection refused'))
-    else acknowledge('user_connect', { msg: 'collaboration_unavailable' }, 503)
+it('keeps the HTTP preview read-only after a connection error until the room synchronizes', async () => {
+  const initial = createNode('initial')
+  const { manager, receive, join, state } = await createSession({
+    connected: false,
+    nodes: [initial],
+    server: createServerDoc([createNode('server')]),
+  })
+  receive('connect_error', new Error('Connection refused'))
+  expect(state.getNodes()).toEqual([initial])
+  expect(manager.usesServerDraft('app-1')).toBe(true)
+  expect(manager.canApplyLocalGraphMutation()).toBe(false)
+  await expect(manager.waitForDraftWrites('app-1')).rejects.toMatchObject({ code: 'offline' })
 
-    expect(state.getNodes()).toEqual([initial])
-    expect(manager.canUseLocalDraftFallback()).toBe(true)
-    expect(manager.canApplyLocalGraphMutation()).toBe(true)
-    expect(workflowStore.getState().localDraftFallbackActive).toBe(true)
-    expect(manager.hasActiveDraftSession('app-1')).toBe(false)
-  },
-)
+  receive('connect')
+  expect(manager.canApplyLocalGraphMutation()).toBe(false)
+  join()
+  expect(state.getNodes()).toMatchObject([{ id: 'server' }])
+  expect(manager.canApplyLocalGraphMutation()).toBe(true)
+})
+
+it('blocks edits and reports an unavailable room on the first join timeout', async () => {
+  const { manager, ackCallback } = await createSession({ joined: false, preserveEmits: true })
+  const failures = vi.fn()
+  manager.onJoinFailure(failures)
+  ackCallback('user_connect')(new Error('operation has timed out'))
+  expect(failures).toHaveBeenLastCalledWith('unavailable')
+  expect(manager.canApplyLocalGraphMutation()).toBe(false)
+  expect(manager.usesServerDraft('app-1')).toBe(true)
+})
 
 it('keeps editing blocked when a previously connected room becomes unavailable', async () => {
   const { manager, receive, acknowledge } = await createSession()
@@ -181,7 +191,7 @@ it('keeps editing blocked when a previously connected room becomes unavailable',
   receive('connect')
   acknowledge('user_connect', { msg: 'collaboration_unavailable' }, 503)
   expect(manager.canApplyLocalGraphMutation()).toBe(false)
-  expect(manager.canUseLocalDraftFallback()).toBe(false)
+  expect(manager.usesServerDraft('app-1')).toBe(true)
 })
 
 it('resolves avatar URLs over the active room socket without sending file or account IDs', async () => {

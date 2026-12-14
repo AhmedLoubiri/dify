@@ -145,7 +145,7 @@ def test_user_connect_returns_ack_when_billing_is_unavailable(
         raise BillingUpstreamUnavailableError("billing unavailable")
 
     monkeypatch.setattr(workflow.session_factory, "create_session", Session)
-    monkeypatch.setattr(workflow.collaboration_service, "join_v2_workflow_room", billing_unavailable)
+    monkeypatch.setattr(workflow.collaboration_service, "join_workflow_room", billing_unavailable)
 
     server._handle_event_internal(
         server, sid, eio_sid, ["user_connect", {"workflow_id": "wf-1", "protocol_version": 2}], "/", 42
@@ -168,13 +168,13 @@ def test_user_connect_distinguishes_plan_rejection_from_missing_access(
     def not_entitled(*_args: object, **_kwargs: object) -> None:
         raise WorkflowCollaborationNotEntitledError
 
-    monkeypatch.setattr(workflow.collaboration_service, "join_v2_workflow_room", not_entitled)
+    monkeypatch.setattr(workflow.collaboration_service, "join_workflow_room", not_entitled)
     assert server.handlers["/"]["user_connect"]("sid-1", {"workflow_id": "wf-1", "protocol_version": 2}) == (
         {"msg": "not_entitled"},
         403,
     )
 
-    monkeypatch.setattr(workflow.collaboration_service, "join_v2_workflow_room", lambda *_args, **_kw: None)
+    monkeypatch.setattr(workflow.collaboration_service, "join_workflow_room", lambda *_args, **_kw: None)
     assert server.handlers["/"]["user_connect"]("sid-1", {"workflow_id": "wf-1", "protocol_version": 2}) == (
         {"msg": "unauthorized"},
         401,
@@ -191,7 +191,7 @@ def test_user_connect_does_not_hide_unrelated_errors(
         raise RuntimeError("unexpected error")
 
     monkeypatch.setattr(workflow.session_factory, "create_session", Session)
-    monkeypatch.setattr(workflow.collaboration_service, "join_v2_workflow_room", unexpected_error)
+    monkeypatch.setattr(workflow.collaboration_service, "join_workflow_room", unexpected_error)
 
     with pytest.raises(RuntimeError, match="unexpected error"):
         server.handlers["/"]["user_connect"]("sid-1", {"workflow_id": "wf-1", "protocol_version": 2})
@@ -328,7 +328,7 @@ def leaderless_room(
             gevent.killall(list(service._flush_timers.values()))
 
 
-def test_v2_join_rejects_legacy_and_syncs_snapshot_or_delta(leaderless_room: _LeaderlessRoom) -> None:
+def test_join_rejects_legacy_and_syncs_snapshot_or_delta(leaderless_room: _LeaderlessRoom) -> None:
     """Join replays accepted WAL without a leader or a projected draft write."""
     room = leaderless_room
     fixture = room.fixture
@@ -367,7 +367,7 @@ def test_v2_join_rejects_legacy_and_syncs_snapshot_or_delta(leaderless_room: _Le
         assert stored_draft(session, fixture).graph_dict["nodes"][0]["data"]["title"] == "Draft"
 
 
-def test_v2_graph_ack_follows_commit_and_rejects_bad_or_stale_updates(leaderless_room: _LeaderlessRoom) -> None:
+def test_graph_ack_follows_commit_and_rejects_bad_or_stale_updates(leaderless_room: _LeaderlessRoom) -> None:
     """A valid packet is durable and broadcast; both epoch checks and packet validation fence failures."""
     room = leaderless_room
     fixture = room.fixture
@@ -408,7 +408,7 @@ def test_v2_graph_ack_follows_commit_and_rejects_bad_or_stale_updates(leaderless
     assert workflow.repository.get_cached_epoch(fixture.app.id) == next_epoch
 
 
-def test_v2_rechecks_editor_access_before_accepting_an_update(leaderless_room: _LeaderlessRoom) -> None:
+def test_rechecks_editor_access_before_accepting_an_update(leaderless_room: _LeaderlessRoom) -> None:
     """An expired admission cannot write or retain its socket after an editor is demoted."""
     room = leaderless_room
     fixture = room.fixture
@@ -437,7 +437,7 @@ def test_v2_rechecks_editor_access_before_accepting_an_update(leaderless_room: _
 
 
 @pytest.mark.parametrize("trigger", ["batch", "last-disconnect"])
-def test_v2_flushes_on_batch_threshold_or_last_disconnect(
+def test_flushes_on_batch_threshold_or_last_disconnect(
     leaderless_room: _LeaderlessRoom, config_overrides: Callable[..., None], trigger: str
 ) -> None:
     """Immediate projection consumes acknowledged WAL and replaces any debounced job."""
@@ -465,7 +465,7 @@ def test_v2_flushes_on_batch_threshold_or_last_disconnect(
         assert stored_draft(session, fixture).graph_dict["nodes"][0]["data"]["title"] == "First edit"
 
 
-def test_v2_active_revocation_and_deletion_disconnect_registered_sockets(leaderless_room: _LeaderlessRoom) -> None:
+def test_active_revocation_and_deletion_disconnect_registered_sockets(leaderless_room: _LeaderlessRoom) -> None:
     """Active notifications reach the target sockets and remove their admissions."""
     room = leaderless_room
     fixture = room.fixture

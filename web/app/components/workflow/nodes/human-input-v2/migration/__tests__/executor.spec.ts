@@ -156,7 +156,6 @@ describe('Human Input migration executor', () => {
 
     expect(result).toEqual({ status: 'success', migratedNodeIds: ['a', 'b'] })
     expect(harness.replaceGraph).toHaveBeenCalledExactlyOnceWith(expect.any(Object), {
-      source: 'human-input-v2:migrate',
       origin: 'sys:migrate',
     })
     expect(harness.migrationApi.migrate).toHaveBeenCalledTimes(1)
@@ -232,7 +231,6 @@ describe('Human Input migration executor', () => {
     expect(result).toEqual({ status: 'sync-error', error: syncError })
     expect(harness.replaceGraph).toHaveBeenCalledTimes(2)
     expect(harness.replaceGraph).toHaveBeenLastCalledWith(originalGraph, {
-      source: 'human-input-v2:migrate-rollback',
       origin: 'sys:migrate',
     })
     expect(harness.observedGraphs[0]?.nodes.map((node) => node.data)).toEqual([

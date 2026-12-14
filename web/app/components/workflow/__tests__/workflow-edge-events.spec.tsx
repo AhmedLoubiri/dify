@@ -275,18 +275,16 @@ it('keeps loaded edits unsaved during rerenders, then flushes on actual exit', a
   expect(saveDraft).toHaveBeenCalledTimes(1)
 })
 
-it.each([false, true])(
-  'only uses HTTP for a collaborative exit when local fallback is %s',
-  async (fallback) => {
-    const { saveDraft, saveOnClose, unmount } = renderSubject({
-      isCollaborationEnabled: true,
-      initialStoreState: { isWorkflowDataLoaded: true, localDraftFallbackActive: fallback },
-    })
-    await act(async () => unmount())
-    expect(saveOnClose).toHaveBeenCalledTimes(fallback ? 1 : 0)
-    expect(saveDraft).not.toHaveBeenCalled()
-  },
-)
+it('does not post the graph on a collaborative page exit or unmount', async () => {
+  const { saveDraft, saveOnClose, unmount } = renderSubject({
+    isCollaborationEnabled: true,
+    initialStoreState: { isWorkflowDataLoaded: true },
+  })
+  window.dispatchEvent(new Event('beforeunload'))
+  await act(async () => unmount())
+  expect(saveOnClose).not.toHaveBeenCalled()
+  expect(saveDraft).not.toHaveBeenCalled()
+})
 
 it('cancels the host confirmation without executing its action', async () => {
   const user = userEvent.setup()

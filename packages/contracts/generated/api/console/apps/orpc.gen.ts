@@ -21,6 +21,7 @@ import {
   zBillingOperationFailedError,
   zBillingUnavailableError,
   zBindingFileDownloadUnavailableError,
+  zClientUpgradeRequiredError,
   zCompletionRequestError,
   zConflictError,
   zConversationLogExportFileNotFoundError,
@@ -5774,7 +5775,7 @@ export const variables2 = {
 }
 
 /**
- * Get draft workflow
+ * Return the admitted app's projected draft and cursor, or reject a missing draft
  *
  * Get draft workflow for an application
  */
@@ -5785,7 +5786,7 @@ export const get92 = oc
     method: 'GET',
     operationId: 'getAppsByAppIdWorkflowsDraft',
     path: '/apps/{app_id}/workflows/draft',
-    summary: 'Get draft workflow',
+    summary: "Return the admitted app's projected draft and cursor, or reject a missing draft",
     tags: ['console'],
   })
   .input(z.object({ params: zGetAppsByAppIdWorkflowsDraftPath }))
@@ -5796,7 +5797,7 @@ export const get92 = oc
   })
 
 /**
- * Sync draft workflow
+ * Save a full draft, rejecting stale collaborative autosaves and unconfirmed clears
  *
  * Sync draft workflow configuration
  */
@@ -5807,7 +5808,7 @@ export const post72 = oc
     method: 'POST',
     operationId: 'postAppsByAppIdWorkflowsDraft',
     path: '/apps/{app_id}/workflows/draft',
-    summary: 'Sync draft workflow',
+    summary: 'Save a full draft, rejecting stale collaborative autosaves and unconfirmed clears',
     tags: ['console'],
   })
   .input(
@@ -5819,6 +5820,7 @@ export const post72 = oc
   .output(zPostAppsByAppIdWorkflowsDraftResponse)
   .errors({
     app_not_found: { status: 404, data: zAppNotFoundError },
+    client_upgrade_required: { status: 426, data: zClientUpgradeRequiredError },
     draft_workflow_not_sync: { status: 409, data: zDraftWorkflowNotSyncError },
   })
 

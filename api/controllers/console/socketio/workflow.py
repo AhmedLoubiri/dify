@@ -23,8 +23,8 @@ repository = WorkflowCollaborationRepository()
 collaboration_service = WorkflowCollaborationService(repository, sio)
 
 
-class WorkflowV2JoinPayload(BaseModel):
-    """An optional epoch and Loro version vector from a v2 editor's local document."""
+class WorkflowJoinPayload(BaseModel):
+    """An optional epoch and Loro version vector from an editor's local document."""
 
     epoch: int | None = None
     client_version: bytes | str | None = Field(default=None, alias="clientVersion")
@@ -83,13 +83,13 @@ def handle_user_connect(sid: str, data: object) -> dict[str, object] | tuple[dic
         return {"msg": "workflow_id is required"}, 400
     if type(data.get("protocol_version")) is not int or data["protocol_version"] != 2:
         return {"msg": "client_upgrade_required"}, 426
-    return _join_v2_room(sid, workflow_id, data)
+    return _join_room(sid, workflow_id, data)
 
 
-def _join_v2_room(sid: str, workflow_id: str, data: object) -> dict[str, object] | tuple[dict[str, str], int]:
-    """Admit a v2 socket and send a checkpoint or delta based on its validated cursor."""
+def _join_room(sid: str, workflow_id: str, data: object) -> dict[str, object] | tuple[dict[str, str], int]:
+    """Admit a socket and send a checkpoint or delta based on its validated cursor."""
     try:
-        payload = WorkflowV2JoinPayload.model_validate(data, strict=True)
+        payload = WorkflowJoinPayload.model_validate(data, strict=True)
     except ValidationError:
         return {"msg": "invalid client cursor"}, 400
     try:
@@ -98,7 +98,7 @@ def _join_v2_room(sid: str, workflow_id: str, data: object) -> dict[str, object]
         version = None
     try:
         with sio.app.app_context(), session_factory.create_session() as session:
-            user_id = collaboration_service.join_v2_workflow_room(
+            user_id = collaboration_service.join_workflow_room(
                 workflow_id, sid, session=session, client_epoch=payload.epoch, client_version=version
             )
     except BillingUpstreamError:

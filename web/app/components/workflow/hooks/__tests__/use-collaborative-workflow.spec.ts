@@ -60,18 +60,18 @@ it('updates the local graph while stripping selection state from broadcasts', as
   const { result } = setup()
   await waitFor(() => expect(result.current.getState().nodes).toHaveLength(2))
   act(() => {
-    expect(result.current.setNodes([newNode], true, 'user-edit')).toBe(true)
+    expect(result.current.setNodes([newNode], true, { undoGroupKey: 'title' })).toBe(true)
     expect(result.current.setEdges([newEdge])).toBe(true)
   })
   expect(result.current.getState().nodes).toMatchObject([newNode])
   expect(result.current.getState().edges).toMatchObject([newEdge])
   expect(mocks.setNodes).toHaveBeenCalledTimes(1)
-  const [before, after, source] = mocks.setNodes.mock.calls[0]!
+  const [before, after, options] = mocks.setNodes.mock.calls[0]!
   expect(before).toMatchObject([{ id: 'old-node', data: { title: 'Old' } }, { id: 'target' }])
   expect(after).toMatchObject([{ id: 'new-node', data: { title: 'New' } }])
   expect(before[0].data).not.toHaveProperty('selected')
   expect(after[0].data).not.toHaveProperty('selected')
-  expect(source).toBe('user-edit')
+  expect(options).toEqual({ undoGroupKey: 'title' })
   expect(mocks.setEdges).toHaveBeenCalledTimes(1)
   const [previousEdges, nextEdges] = mocks.setEdges.mock.calls[0]!
   expect(previousEdges).toMatchObject([{ id: 'old-edge', source: 'old-node', target: 'target' }])
@@ -109,7 +109,7 @@ it('broadcasts external agent configuration and its connections through edits', 
       expect.objectContaining({ id: 'target' }),
       expect.objectContaining(externalAgent),
     ],
-    expect.any(String),
+    undefined,
   )
   expect(mocks.setEdges).toHaveBeenLastCalledWith(
     [expect.objectContaining({ id: oldEdge.id })],
@@ -137,6 +137,6 @@ it('broadcasts external agent configuration and its connections through edits', 
   expect(mocks.setNodes).toHaveBeenLastCalledWith(
     expect.arrayContaining([expect.objectContaining(externalAgent)]),
     expect.arrayContaining([expect.objectContaining(editedAgent)]),
-    expect.any(String),
+    undefined,
   )
 })

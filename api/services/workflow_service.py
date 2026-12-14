@@ -640,12 +640,12 @@ class WorkflowService:
         deleted_environment_variable_ids: Sequence[str],
         account: Account,
         session: Session,
-    ) -> Workflow:
+    ) -> None:
         """Atomically merge per-ID environment-variable upserts and deletions into a draft workflow.
 
         The draft row is locked before reading its current variables so concurrent patches preserve
         variables they do not touch. Existing variables keep their order and new variables are appended.
-        Return the updated draft after committing the transaction.
+        The transaction is committed before this method returns.
         """
         workflow = self.get_draft_workflow_for_update(app_model=app_model, session=session)
         if not workflow:
@@ -659,7 +659,6 @@ class WorkflowService:
         workflow.updated_by = account.id
         workflow.updated_at = naive_utc_now()
         session.commit()
-        return workflow
 
     def update_draft_workflow_features(
         self,

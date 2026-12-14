@@ -59,7 +59,7 @@ class WorkflowCollaborationNotEntitledError(Exception):
 
 
 class WorkflowGraphUpdate(BaseModel):
-    """An incremental v2 socket packet carrying binary or standard base64 Loro bytes."""
+    """An incremental socket packet carrying binary or standard base64 Loro bytes."""
 
     model_config = ConfigDict(strict=True)
 
@@ -122,7 +122,7 @@ class WorkflowCollaborationService:
         while True:
             try:
                 self._refresh_server_heartbeat()
-                self._refresh_v2_sessions()
+                self._refresh_sessions()
             except Exception:
                 logger.exception("Failed to refresh workflow collaboration server heartbeat")
             self._socketio.sleep(SERVER_HEARTBEAT_INTERVAL_SECONDS)
@@ -177,7 +177,7 @@ class WorkflowCollaborationService:
             "server_id": self.server_id,
         }
 
-    def join_v2_workflow_room(
+    def join_workflow_room(
         self,
         workflow_id: str,
         sid: str,
@@ -186,7 +186,7 @@ class WorkflowCollaborationService:
         client_epoch: int | None,
         client_version: bytes | None,
     ) -> str | None:
-        """Admit a v2 editor and synchronize it from the committed checkpoint and WAL.
+        """Admit an editor and synchronize it from the committed checkpoint and WAL.
 
         Subscribe before reading the document so edits arriving during the handshake are covered
         by the sync payload or room delivery. Clients can apply both using epoch and Loro causality.
@@ -208,11 +208,11 @@ class WorkflowCollaborationService:
                     workflow_id, tenant_id=tenant_id
                 )
         except DraftNotFoundError:
-            self._remove_v2_session(sid, workflow_id)
+            self._remove_session(sid, workflow_id)
             self._socketio.leave_room(sid, workflow_id)
             return None
         except Exception:
-            self._remove_v2_session(sid, workflow_id)
+            self._remove_session(sid, workflow_id)
             self._socketio.leave_room(sid, workflow_id)
             raise
 
@@ -230,7 +230,7 @@ class WorkflowCollaborationService:
         else:
             sync["serverDelta"] = payload["server_delta"]
         refresh_collaboration_epoch(workflow_id, epoch)
-        self._broadcast_v2_online_users(workflow_id)
+        self._broadcast_online_users(workflow_id)
         self._socketio.emit("graph_sync", sync, room=sid)
         self._socketio.emit("status", {"protocolVersion": 2}, room=sid)
         return session_info["user_id"]
@@ -280,8 +280,8 @@ class WorkflowCollaborationService:
 
         workflow_id = mapping["workflow_id"]
         tenant_id = mapping["tenant_id"]
-        self._remove_v2_session(sid, workflow_id)
-        if not self._broadcast_v2_online_users(workflow_id):
+        self._remove_session(sid, workflow_id)
+        if not self._broadcast_online_users(workflow_id):
             self._schedule_flush(workflow_id, tenant_id, delay=0)
 
     def relay_collaboration_event(self, sid: str, data: Mapping[str, object]) -> tuple[dict[str, object], int]:
@@ -318,15 +318,15 @@ class WorkflowCollaborationService:
         mapping = self._repository.get_sid_mapping(sid)
         if not mapping:
             return {"msg": "unauthorized"}, 401
-        return self._append_v2_update(sid, mapping, data)
+        return self._append_graph_update(sid, mapping, data)
 
-    def _append_v2_update(self, sid: str, mapping: SidMapping, data: object) -> tuple[dict[str, object], int]:
+    def _append_graph_update(self, sid: str, mapping: SidMapping, data: object) -> tuple[dict[str, object], int]:
         """Validate one admitted packet and publish it only after a successful WAL commit."""
         workflow_id = mapping["workflow_id"]
         tenant_id = mapping["tenant_id"]
         with session_factory.create_session() as session:
             try:
-                if not self._recheck_v2_access(sid, mapping, session=session):
+                if not self._recheck_access(sid, mapping, session=session):
                     return {"msg": "access_revoked"}, 403
             except BillingUpstreamError:
                 logger.exception("Failed to recheck collaboration entitlement: app_id=%s", workflow_id)
@@ -386,7 +386,7 @@ class WorkflowCollaborationService:
         self._schedule_flush(workflow_id, tenant_id, delay=delay)
         return {"ok": True, "epoch": epoch, "seq": seq}, 200
 
-    def _recheck_v2_access(self, sid: str, mapping: SidMapping, *, session: Session) -> bool:
+    def _recheck_access(self, sid: str, mapping: SidMapping, *, session: Session) -> bool:
         """Reuse a recent admission or recheck it and close any socket whose access has been revoked."""
         now = int(time.time())
         if now - mapping["last_auth_check_at"] < dify_config.WORKFLOW_COLLABORATION_AUTH_RECHECK_SECONDS:
@@ -397,12 +397,12 @@ class WorkflowCollaborationService:
             FeatureService.can_use_workflow_collaboration(tenant_id)
         ):
             return self._repository.mark_auth_checked(sid, mapping, checked_at=now)
-        self._close_v2_session(sid, workflow_id, "access_revoked")
-        if not self._broadcast_v2_online_users(workflow_id):
+        self._close_session(sid, workflow_id, "access_revoked")
+        if not self._broadcast_online_users(workflow_id):
             self._schedule_flush(workflow_id, tenant_id, delay=0)
         return False
 
-    def _refresh_v2_sessions(self) -> None:
+    def _refresh_sessions(self) -> None:
         """Keep local idle editors admitted while their worker and permissions are current."""
         with self._socketio.app.app_context():
             for sid, app_id in tuple(self._local_sessions.items()):
@@ -412,14 +412,14 @@ class WorkflowCollaborationService:
                 else:
                     self._repository.refresh_session_state(app_id, sid)
                     with session_factory.create_session() as session:
-                        self._recheck_v2_access(sid, mapping, session=session)
+                        self._recheck_access(sid, mapping, session=session)
 
-    def _remove_v2_session(self, sid: str, workflow_id: str) -> None:
+    def _remove_session(self, sid: str, workflow_id: str) -> None:
         """Fence the SID from new graph edits and remove its local heartbeat registration."""
         self._repository.delete_session(workflow_id, sid)
         self._local_sessions.pop(sid, None)
 
-    def _broadcast_v2_online_users(self, workflow_id: str) -> list[WorkflowSessionInfo]:
+    def _broadcast_online_users(self, workflow_id: str) -> list[WorkflowSessionInfo]:
         """Prune stale sessions and broadcast the current room presence."""
         users = self._prune_inactive_sessions(workflow_id)
         users.sort(key=itemgetter("connected_at"))
@@ -443,9 +443,9 @@ class WorkflowCollaborationService:
                 "Failed to flush workflow collaboration edits: app_id=%s tenant_id=%s", workflow_id, tenant_id
             )
 
-    def _close_v2_session(self, sid: str, workflow_id: str, event: str) -> None:
+    def _close_session(self, sid: str, workflow_id: str, event: str) -> None:
         """Remove an admitted SID and ask its Socket.IO worker to close the connection."""
-        self._remove_v2_session(sid, workflow_id)
+        self._remove_session(sid, workflow_id)
         try:
             self._socketio.leave_room(sid, workflow_id)
             self._socketio.emit(event, {"workflow_id": workflow_id}, room=sid)
@@ -455,7 +455,7 @@ class WorkflowCollaborationService:
     def notify_app_deleted(self, app_id: str) -> None:
         """Close all sockets for a committed app deletion."""
         for sid in self._repository.get_session_sids(app_id):
-            self._close_v2_session(sid, app_id, "app_deleted")
+            self._close_session(sid, app_id, "app_deleted")
 
     def notify_access_revoked(self, app_id: str, user_id: str) -> None:
         """Close the named editor's sockets after an app permission revocation."""
@@ -463,8 +463,8 @@ class WorkflowCollaborationService:
         for user in self._repository.list_sessions(app_id):
             if user["user_id"] == user_id and (mapping := self._repository.get_sid_mapping(user["sid"])) is not None:
                 tenant_id = mapping["tenant_id"]
-                self._close_v2_session(user["sid"], app_id, "access_revoked")
-        if tenant_id is not None and not self._broadcast_v2_online_users(app_id):
+                self._close_session(user["sid"], app_id, "access_revoked")
+        if tenant_id is not None and not self._broadcast_online_users(app_id):
             self._schedule_flush(app_id, tenant_id, delay=0)
 
     def _prune_inactive_sessions(self, workflow_id: str) -> list[WorkflowSessionInfo]:

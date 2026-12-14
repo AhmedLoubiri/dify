@@ -1,5 +1,8 @@
-import type { WorkflowResponse } from '@dify/contracts/api/console/apps/types.gen'
-import { zWorkflowResponse } from '@dify/contracts/api/console/apps/zod.gen'
+import type {
+  DraftWorkflowResponse,
+  WorkflowResponse,
+} from '@dify/contracts/api/console/apps/types.gen'
+import { zDraftWorkflowResponse, zWorkflowResponse } from '@dify/contracts/api/console/apps/zod.gen'
 
 export const createWorkflowResponseFixture = (overrides: Partial<WorkflowResponse> = {}) =>
   zWorkflowResponse.parse({
@@ -16,5 +19,16 @@ export const createWorkflowResponseFixture = (overrides: Partial<WorkflowRespons
     marked_name: '',
     marked_comment: '',
     tool_published: false,
+    ...overrides,
+  })
+
+export const createDraftWorkflowResponseFixture = (
+  overrides: Partial<DraftWorkflowResponse> = {},
+) =>
+  zDraftWorkflowResponse.parse({
+    ...createWorkflowResponseFixture(),
+    version: 'draft',
+    crdt_epoch: 1,
+    crdt_version_vector: 'AA==',
     ...overrides,
   })

@@ -1,5 +1,6 @@
 import type { Node } from '@/app/components/workflow/types'
 import { BlockEnum } from '@/app/components/workflow/types'
+import { createDraftWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
 
 // Shared graph data for canvas-navigation.browser.spec.tsx and its canvas fixture.
 
@@ -13,18 +14,10 @@ export const nodes: Node[] = [
 ]
 export const viewport = { x: 0, y: 0, zoom: 1 }
 export const appId = '00000000-0000-4000-8000-000000000001'
-export const draftResponse = {
+export const draftResponse = createDraftWorkflowResponseFixture({
   id: 'draft-workflow',
-  version: 'draft',
-  marked_name: '',
-  marked_comment: '',
-  tool_published: false,
   created_at: 1234,
   hash: 'server-hash',
   updated_at: 1234,
   graph: { nodes, edges: [], viewport },
-  features: {},
-  environment_variables: [],
-  conversation_variables: [],
-  rag_pipeline_variables: [],
-}
+})

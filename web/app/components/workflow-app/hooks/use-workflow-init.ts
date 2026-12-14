@@ -1,5 +1,5 @@
 import type { Edge, Node } from '@/app/components/workflow/types'
-import type { FetchWorkflowDraftResponse } from '@/types/workflow'
+import type { FetchWorkflowDraftResponse, WorkflowDraftCursor } from '@/types/workflow'
 import { isDefinedError, ORPCError } from '@orpc/client'
 import { useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
@@ -84,7 +84,7 @@ export const useWorkflowInit = () => {
   )
   const { getWorkflowDraftGraphForCanvas } = useWorkflowDraftGraphForCanvas(appDetail.mode)
   const setSyncWorkflowDraftHash = useStore((s) => s.setSyncWorkflowDraftHash)
-  const [data, setData] = useState<FetchWorkflowDraftResponse>()
+  const [data, setData] = useState<FetchWorkflowDraftResponse & Partial<WorkflowDraftCursor>>()
   const [isLoading, setIsLoading] = useState(true)
 
   const { data: fileUploadConfigResponse, isLoading: isFileUploadConfigLoading } = useQuery(

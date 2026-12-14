@@ -1493,8 +1493,10 @@ export type DefaultBlockConfigResponse = {
   [key: string]: unknown
 }
 
-export type WorkflowResponse = {
+export type DraftWorkflowResponse = {
   conversation_variables: Array<WorkflowConversationVariableResponse>
+  crdt_epoch: number
+  crdt_version_vector: string
   created_at: number
   created_by?: SimpleAccountResponse | null
   environment_variables: Array<WorkflowEnvironmentVariableResponse>
@@ -1546,6 +1548,11 @@ export type SyncDraftWorkflowResponse = {
 export type DraftWorkflowNotSyncError = ErrorResponse & {
   code: 'draft_workflow_not_sync'
   status: 409
+}
+
+export type ClientUpgradeRequiredError = ErrorResponse & {
+  code: 'client_upgrade_required'
+  status: 426
 }
 
 export type WorkflowDraftVariableListResponse = {
@@ -1820,6 +1827,29 @@ export type ConflictError = ErrorResponse & {
 export type SecretVariableResetUnsupportedError = ErrorResponse & {
   code: 'secret_variable_reset_unsupported'
   status: 409
+}
+
+export type WorkflowResponse = {
+  conversation_variables: Array<WorkflowConversationVariableResponse>
+  created_at: number
+  created_by?: SimpleAccountResponse | null
+  environment_variables: Array<WorkflowEnvironmentVariableResponse>
+  features: {
+    [key: string]: unknown
+  }
+  graph: {
+    [key: string]: unknown
+  }
+  hash: string
+  id: string
+  marked_comment: string
+  marked_name: string
+  rag_pipeline_variables: Array<PipelineVariableResponse>
+  tool_published: boolean
+  updated_at: number
+  updated_by?: SimpleAccountResponse | null
+  version: string
+  version_number?: number | null
 }
 
 export type PublishWorkflowPayload = {
@@ -9552,7 +9582,7 @@ export type GetAppsByAppIdWorkflowsDraftError =
   GetAppsByAppIdWorkflowsDraftErrors[keyof GetAppsByAppIdWorkflowsDraftErrors]
 
 export type GetAppsByAppIdWorkflowsDraftResponses = {
-  200: WorkflowResponse
+  200: DraftWorkflowResponse
 }
 
 export type GetAppsByAppIdWorkflowsDraftResponse =
@@ -9572,6 +9602,7 @@ export type PostAppsByAppIdWorkflowsDraftErrors = {
   403: ErrorResponse
   404: AppNotFoundError | ErrorResponse
   409: DraftWorkflowNotSyncError | ErrorResponse
+  426: ClientUpgradeRequiredError | ErrorResponse
   default: ErrorResponse
 }
 

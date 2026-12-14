@@ -1,4 +1,4 @@
-import type { AppMode, WorkflowResponse } from '@dify/contracts/api/console/apps/types.gen'
+import type { AppMode, DraftWorkflowResponse } from '@dify/contracts/api/console/apps/types.gen'
 import type { Features } from '@/app/components/base/features/types'
 import type { Shape } from '@/app/components/workflow/store/workflow'
 import type { Edge, Node } from '@/app/components/workflow/types'
@@ -20,7 +20,7 @@ import { createExternalAgentAsset } from '@/test/console/external-agents'
 import { createConsoleQueryWrapper, seedAppDetail } from '@/test/console/query-data'
 import { createDeferred } from '@/test/deferred'
 import { createAppDetailFixture } from '@/test/fixtures/app'
-import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
+import { createDraftWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
 import { useNodesSyncDraft } from '../use-nodes-sync-draft'
 
 const mockWaitForDraftWrites = vi.fn()
@@ -32,7 +32,7 @@ vi.mock('@/app/components/workflow/collaboration/core/collaboration-manager', ()
     waitForDraftWrites: (appId: string) => mockWaitForDraftWrites(appId),
     canApplyLocalGraphMutation: () => mockCanApply(),
     isDraftAccessBlocked: () => false,
-    resyncDraftIfEpochChanged: (appId: string, epoch?: number) => mockResyncEpoch(appId, epoch),
+    resyncDraftIfEpochChanged: (appId: string, epoch: number) => mockResyncEpoch(appId, epoch),
     handleDraftRequestFailure: () => {},
   },
 }))
@@ -169,7 +169,10 @@ describe('useNodesSyncDraft', () => {
     vi.resetAllMocks()
     mockSyncWorkflowDraft.mockResolvedValue({ hash: 'new', updated_at: 1 })
     mockFetchWorkflowDraft.mockResolvedValue(
-      createWorkflowResponseFixture({ hash: 'hash-123', graph: { nodes: [startNode], edges: [] } }),
+      createDraftWorkflowResponseFixture({
+        hash: 'hash-123',
+        graph: { nodes: [startNode], edges: [] },
+      }),
     )
     mockWaitForDraftWrites.mockResolvedValue(undefined)
     mockCanApply.mockReturnValue(true)
@@ -985,6 +988,7 @@ describe('useNodesSyncDraft', () => {
       })
 
       expect(mockWaitForDraftWrites).toHaveBeenCalledWith('app-1')
+      expect(mockResyncEpoch).toHaveBeenLastCalledWith('app-1', 2)
       expect(mockSyncWorkflowDraft).toHaveBeenCalledWith(
         expect.objectContaining({
           params: expect.objectContaining({ force: true, _is_collaborative: true }),
@@ -1170,23 +1174,11 @@ describe('useNodesSyncDraft', () => {
       )
     })
 
-    it.each([false, true])(
-      'only saves graph on page close with local fallback set to %s',
-      async (fallback) => {
-        const { result } = renderUseNodesSyncDraft({
-          isCollaborationEnabled: true,
-          initialStoreState: { localDraftFallbackActive: fallback },
-        })
-        await act(async () => {
-          result.current.syncWorkflowDraftWhenPageClose()
-        })
-        const request = draftRequest(
-          expect.not.objectContaining({ _is_collaborative: expect.anything() }),
-        )
-        const options = { context: { keepalive: true } }
-        expect(mockSyncWorkflowDraft.mock.calls).toEqual(fallback ? [[request, options]] : [])
-      },
-    )
+    it('never posts the collaborative graph on page close', () => {
+      const { result } = renderUseNodesSyncDraft({ isCollaborationEnabled: true })
+      result.current.syncWorkflowDraftWhenPageClose()
+      expect(mockSyncWorkflowDraft).not.toHaveBeenCalled()
+    })
   })
 
   describe('collaboration', () => {
@@ -1197,7 +1189,7 @@ describe('useNodesSyncDraft', () => {
       })
       // The peer's committed clear arrives through CRDT without updating this client's save metadata.
       mockFetchWorkflowDraft.mockResolvedValue(
-        createWorkflowResponseFixture({ hash: 'peer-empty-hash', updated_at: 2 }),
+        createDraftWorkflowResponseFixture({ hash: 'peer-empty-hash', updated_at: 2 }),
       )
       setCanvas({ nodes: [] })
       const { syncPromise } = await startEmptySave(result)
@@ -1216,7 +1208,7 @@ describe('useNodesSyncDraft', () => {
 
     it('confirms a newly populated server draft even when the last local save was empty', async () => {
       mockFetchWorkflowDraft.mockResolvedValue(
-        createWorkflowResponseFixture({
+        createDraftWorkflowResponseFixture({
           hash: 'peer-populated-hash',
           graph: { nodes: [startNode], edges: [] },
         }),
@@ -1284,8 +1276,8 @@ describe('useNodesSyncDraft', () => {
     })
 
     it('keeps a newer successful save when another hook finishes an older metadata refresh', async () => {
-      const olderRefresh = createDeferred<WorkflowResponse>()
-      const newerRefresh = createDeferred<WorkflowResponse>()
+      const olderRefresh = createDeferred<DraftWorkflowResponse>()
+      const newerRefresh = createDeferred<DraftWorkflowResponse>()
       mockFetchWorkflowDraft
         .mockReturnValueOnce(olderRefresh.promise)
         .mockReturnValueOnce(newerRefresh.promise)
@@ -1302,12 +1294,12 @@ describe('useNodesSyncDraft', () => {
       const { syncPromise: secondSave } = await startEmptySave({ current: second })
 
       await act(async () => {
-        newerRefresh.resolve(createWorkflowResponseFixture({ hash: 'peer-empty-hash' }))
+        newerRefresh.resolve(createDraftWorkflowResponseFixture({ hash: 'peer-empty-hash' }))
         await secondSave
       })
       await act(async () => {
         olderRefresh.resolve(
-          createWorkflowResponseFixture({
+          createDraftWorkflowResponseFixture({
             hash: 'hash-123',
             graph: { nodes: [startNode], edges: [] },
           }),
@@ -1327,7 +1319,7 @@ describe('useNodesSyncDraft', () => {
     it.each(['a node is restored', 'the hook unmounts', 'the graph becomes untrusted'] as const)(
       'skips a collaborative clear when %s during persisted-state refresh',
       async (change) => {
-        const refresh = createDeferred<WorkflowResponse>()
+        const refresh = createDeferred<DraftWorkflowResponse>()
         mockFetchWorkflowDraft.mockReturnValue(refresh.promise)
         const callbacks = { onError: vi.fn(), onSettled: vi.fn() }
         const { result, store, setCanvas, unmount } = renderUseNodesSyncDraft({
@@ -1342,7 +1334,7 @@ describe('useNodesSyncDraft', () => {
         else mockCanApply.mockReturnValue(false)
 
         await act(async () => {
-          refresh.resolve(createWorkflowResponseFixture({ hash: 'peer-empty-hash' }))
+          refresh.resolve(createDraftWorkflowResponseFixture({ hash: 'peer-empty-hash' }))
           await expect(syncPromise).resolves.toBeNull()
         })
 

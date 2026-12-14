@@ -150,9 +150,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
   }, [store, featuresStore, workflowStore, appMode, appId])
 
   const syncWorkflowDraftWhenPageClose = useCallback(() => {
-    if (getNodesReadOnly()) return
-
-    if (isCollaborationEnabled && !workflowStore.getState().localDraftFallbackActive) return
+    if (isCollaborationEnabled || getNodesReadOnly()) return
 
     const postParams = getPostParams()
 
@@ -167,7 +165,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
           { context: { keepalive: true } },
         ),
       )
-  }, [getPostParams, getNodesReadOnly, isCollaborationEnabled, workflowStore])
+  }, [getPostParams, getNodesReadOnly, isCollaborationEnabled])
 
   const reportSyncError = useCallback(
     (error: unknown, callback?: SyncDraftCallback) => {
@@ -177,13 +175,12 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
     [t],
   )
 
-  const performLocalSync = useCallback(
+  const performGraphSave = useCallback(
     async (
       baseParams: NonNullable<ReturnType<typeof getPostParams>>,
       notRefreshWhenSyncError?: boolean,
       callback?: SyncDraftCallback,
       options?: SyncDraftOptions,
-      serverDraft = false,
     ): Promise<SyncDraftResult | null> => {
       if (getNodesReadOnly()) return null
       const { isWorkflowDataLoaded } = workflowStore.getState()
@@ -198,7 +195,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
         return (
           isMountedRef.current &&
           !getNodesReadOnly() &&
-          (!serverDraft || collaborationManager.canApplyLocalGraphMutation()) &&
+          (!isCollaborationEnabled || collaborationManager.canApplyLocalGraphMutation()) &&
           currentParams?.appId === baseParams.appId &&
           isEmptyGraph(currentParams.params.graph)
         )
@@ -211,8 +208,8 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
       const { setSyncWorkflowDraftHash, setDraftUpdatedAt } = workflowStore.getState()
 
       try {
-        let epochBeforeClear: number | null | undefined
-        if (serverDraft) {
+        let epochBeforeClear: number | undefined
+        if (isCollaborationEnabled) {
           await collaborationManager.waitForDraftWrites(baseParams.appId)
           const hashBeforeRefresh = workflowStore.getState().syncWorkflowDraftHash
           const draft = await fetchAppWorkflowDraft(baseParams.appId)
@@ -265,7 +262,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
           }
         }
 
-        if (serverDraft) {
+        if (isCollaborationEnabled) {
           await collaborationManager.waitForDraftWrites(baseParams.appId)
           if (!canSaveEmptyGraph()) return null
         }
@@ -275,7 +272,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
           ...baseParams.params,
           hash: latestHash || null,
           ...(emptyGraph ? { force: true } : {}),
-          ...(serverDraft ? { _is_collaborative: true } : {}),
+          ...(isCollaborationEnabled ? { _is_collaborative: true } : {}),
           ...(options?.environmentVariablePatch
             ? {
                 environment_variable_patch: {
@@ -310,7 +307,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
         if (collaborationManager.isDraftAccessBlocked(baseParams.appId)) return null
         setSyncWorkflowDraftHash(res.hash, baseParams.params.graph)
         setDraftUpdatedAt(res.updated_at)
-        if (serverDraft && epochBeforeClear != null)
+        if (epochBeforeClear !== undefined)
           collaborationManager.resyncDraftIfEpochChanged(baseParams.appId, epochBeforeClear + 1)
         await hydratePendingExternalAgentBindings(
           baseParams.appId,
@@ -324,7 +321,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
         callback?.onSuccess?.()
         return { hash: res.hash, updatedAt: res.updated_at }
       } catch (error) {
-        if (serverDraft && error instanceof ORPCError)
+        if (isCollaborationEnabled && error instanceof ORPCError)
           collaborationManager.handleDraftRequestFailure(baseParams.appId, error.status)
         reportSyncError(error, callback)
         return null
@@ -345,7 +342,7 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
     ],
   )
 
-  const doSyncWorkflowDraftLocally = useSerialAsyncCallback(performLocalSync, getNodesReadOnly)
+  const saveDraftGraph = useSerialAsyncCallback(performGraphSave, getNodesReadOnly)
   const doSyncWorkflowDraft = useCallback(
     async (
       notRefreshWhenSyncError?: boolean,
@@ -358,9 +355,8 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
         return null
       }
 
-      const serverDraft = isCollaborationEnabled && !state.localDraftFallbackActive
       const hasDraftNodes = store.getState().getNodes().some(isDraftNode)
-      if (serverDraft && (hasDraftNodes || options?.environmentVariablePatch)) {
+      if (isCollaborationEnabled && (hasDraftNodes || options?.environmentVariablePatch)) {
         try {
           await collaborationManager.waitForDraftWrites(appId)
           if (options?.environmentVariablePatch)
@@ -402,7 +398,10 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
         return null
       }
 
-      if (serverDraft && (!emptyGraph || !collaborationManager.canApplyLocalGraphMutation())) {
+      if (
+        isCollaborationEnabled &&
+        (!emptyGraph || !collaborationManager.canApplyLocalGraphMutation())
+      ) {
         reportSyncError(new DraftSyncError('clear-not-ready'), callback)
         callback?.onSettled?.()
         return null
@@ -410,19 +409,13 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
 
       if (emptyGraph) emptySyncPendingRef.current = true
       try {
-        return await doSyncWorkflowDraftLocally(
-          baseParams,
-          notRefreshWhenSyncError,
-          callback,
-          options,
-          serverDraft,
-        )
+        return await saveDraftGraph(baseParams, notRefreshWhenSyncError, callback, options)
       } finally {
         if (emptyGraph) emptySyncPendingRef.current = false
       }
     },
     [
-      doSyncWorkflowDraftLocally,
+      saveDraftGraph,
       getNodesReadOnly,
       getPostParams,
       isCollaborationEnabled,
@@ -436,10 +429,9 @@ const useNodesSyncDraftBase = (getNodesReadOnly: () => boolean) => {
   const syncWorkflowDraftForRun = useCallback(async () => {
     if (getNodesReadOnly()) return !collaborationManager.usesServerDraft(appId)
 
-    const serverDraft = isCollaborationEnabled && !workflowStore.getState().localDraftFallbackActive
     const saved = await doSyncWorkflowDraft()
-    return !serverDraft || saved !== null
-  }, [appId, doSyncWorkflowDraft, getNodesReadOnly, isCollaborationEnabled, workflowStore])
+    return !isCollaborationEnabled || saved !== null
+  }, [appId, doSyncWorkflowDraft, getNodesReadOnly, isCollaborationEnabled])
 
   return {
     doSyncWorkflowDraft,

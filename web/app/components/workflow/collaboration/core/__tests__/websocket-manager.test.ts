@@ -1,4 +1,4 @@
-import { isDefaultSocketUrl, WebSocketClient } from '../websocket-manager'
+import { WebSocketClient } from '../websocket-manager'
 import { createSocket } from './test-socket'
 
 const ioMock = vi.hoisted(() => vi.fn<typeof import('socket.io-client').io>())
@@ -25,12 +25,6 @@ beforeEach(() => ioMock.mockReset())
 afterEach(() => {
   for (const client of clients.splice(0)) client.disconnect()
   vi.restoreAllMocks()
-})
-
-it('identifies the built-in socket URLs', () => {
-  expect(isDefaultSocketUrl('ws://localhost')).toBe(true)
-  expect(isDefaultSocketUrl('ws://localhost:5001')).toBe(true)
-  expect(isDefaultSocketUrl('wss://collaboration.example.com')).toBe(false)
 })
 
 it.each([true, false])(

@@ -5571,7 +5571,7 @@ Get default block configuration by type
 | default | Error | **application/json**: [ErrorResponse](#errorresponse)<br> |
 
 ### [GET] /apps/{app_id}/workflows/draft
-**Get draft workflow**
+**Return the admitted app's projected draft and cursor, or reject a missing draft**
 
 Get draft workflow for an application
 
@@ -5585,12 +5585,12 @@ Get draft workflow for an application
 
 | Code | Description | Schema |
 | ---- | ----------- | ------ |
-| 200 | Draft workflow retrieved successfully | **application/json**: [WorkflowResponse](#workflowresponse)<br> |
+| 200 | Draft workflow retrieved successfully | **application/json**: [DraftWorkflowResponse](#draftworkflowresponse)<br> |
 | 404 | Draft workflow not found | **application/json**: [AppNotFoundError](#appnotfounderror)<br>[DraftWorkflowNotExistError](#draftworkflownotexisterror)<br>[ErrorResponse](#errorresponse)<br> |
 | default | Error | **application/json**: [ErrorResponse](#errorresponse)<br> |
 
 ### [POST] /apps/{app_id}/workflows/draft
-**Sync draft workflow**
+**Save a full draft, rejecting stale collaborative autosaves and unconfirmed clears**
 
 Sync draft workflow configuration
 
@@ -5615,6 +5615,7 @@ Sync draft workflow configuration
 | 403 | Permission denied | **application/json**: [ErrorResponse](#errorresponse)<br> |
 | 404 | Not Found | **application/json**: [AppNotFoundError](#appnotfounderror)<br>[ErrorResponse](#errorresponse)<br> |
 | 409 | Conflict | **application/json**: [DraftWorkflowNotSyncError](#draftworkflownotsyncerror)<br>[ErrorResponse](#errorresponse)<br> |
+| 426 | Upgrade Required | **application/json**: [ClientUpgradeRequiredError](#clientupgraderequirederror)<br>[ErrorResponse](#errorresponse)<br> |
 | default | Error | **application/json**: [ErrorResponse](#errorresponse)<br> |
 
 ### [GET] /apps/{app_id}/workflows/draft/conversation-variables
@@ -27067,6 +27068,14 @@ Create child chunk index failed: {message}
 | ---- | ---- | ----------- | -------- |
 | content | string | Child chunk text content. | Yes |
 
+#### ClientUpgradeRequiredError
+
+Refresh to use the current workflow collaboration protocol.
+
+| Name | Type | Description | Required |
+| ---- | ---- | ----------- | -------- |
+| ClientUpgradeRequiredError |  | Refresh to use the current workflow collaboration protocol. |  |
+
 #### CloudPlan
 
 Enum representing user plan types in the cloud platform.
@@ -30243,6 +30252,31 @@ Workflow graph might have been modified, please refresh and resubmit.
 | Name | Type | Description | Required |
 | ---- | ---- | ----------- | -------- |
 | DraftWorkflowNotSyncError |  | Workflow graph might have been modified, please refresh and resubmit. |  |
+
+#### DraftWorkflowResponse
+
+An app draft and the collaboration cursor for its graph.
+
+| Name | Type | Description | Required |
+| ---- | ---- | ----------- | -------- |
+| conversation_variables | [ [WorkflowConversationVariableResponse](#workflowconversationvariableresponse) ] |  | Yes |
+| crdt_epoch | integer |  | Yes |
+| crdt_version_vector | string |  | Yes |
+| created_at | integer |  | Yes |
+| created_by | [SimpleAccountResponse](#simpleaccountresponse) |  | No |
+| environment_variables | [ [WorkflowEnvironmentVariableResponse](#workflowenvironmentvariableresponse) ] |  | Yes |
+| features | object |  | Yes |
+| graph | object |  | Yes |
+| hash | string |  | Yes |
+| id | string |  | Yes |
+| marked_comment | string |  | Yes |
+| marked_name | string |  | Yes |
+| rag_pipeline_variables | [ [PipelineVariableResponse](#pipelinevariableresponse) ] |  | Yes |
+| tool_published | boolean |  | Yes |
+| updated_at | integer |  | Yes |
+| updated_by | [SimpleAccountResponse](#simpleaccountresponse) |  | No |
+| version | string |  | Yes |
+| version_number | integer |  | No |
 
 #### DraftWorkflowRunPayload
 

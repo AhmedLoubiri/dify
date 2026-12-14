@@ -533,17 +533,10 @@ const EnvPanel = () => {
       }
       const queuedOperation = saveOperationQueueRef.current.then(runOperation, runOperation)
       saveOperationQueueRef.current = queuedOperation.catch(() => undefined)
-      if (isServerDraft && !workflowStore.getState().localDraftFallbackActive)
-        collaborationManager.trackDraftResourceSave(queuedOperation)
+      if (isServerDraft) collaborationManager.trackDraftResourceSave(queuedOperation)
       return queuedOperation
     },
-    [
-      isServerDraft,
-      mergeLatestUntouchedEnvList,
-      pendingSaveEnvIdsRef,
-      saveOperationQueueRef,
-      workflowStore,
-    ],
+    [isServerDraft, mergeLatestUntouchedEnvList, pendingSaveEnvIdsRef, saveOperationQueueRef],
   )
 
   const syncDraftWithResult = useCallback(
@@ -573,20 +566,13 @@ const EnvPanel = () => {
   const persistQueuedEnvList = useCallback(
     async (nextEnvList: EnvironmentVariable[], patch: EnvironmentVariablePatch) => {
       const result = await syncEnvList(nextEnvList, patch)
-      if (result.persisted) return { ...result, usedDraftFallback: false }
-
-      if (isServerDraft && !workflowStore.getState().localDraftFallbackActive)
-        return { ...result, usedDraftFallback: false }
+      if (result.persisted || isServerDraft) return result
 
       const fallbackPersisted = await syncDraftWithResult(patch)
       if (fallbackPersisted) emitVarsAndFeaturesUpdate()
-      return {
-        persisted: fallbackPersisted,
-        error: result.error,
-        usedDraftFallback: true,
-      }
+      return { persisted: fallbackPersisted, error: result.error }
     },
-    [emitVarsAndFeaturesUpdate, isServerDraft, syncDraftWithResult, syncEnvList, workflowStore],
+    [emitVarsAndFeaturesUpdate, isServerDraft, syncDraftWithResult, syncEnvList],
   )
 
   const persistEnvListWithGraphChanges = useCallback(
@@ -594,11 +580,7 @@ const EnvPanel = () => {
       nextEnvList: EnvironmentVariable[],
       patch: EnvironmentVariablePatch,
     ): Promise<EnvironmentVariablePersistenceResult> => {
-      if (
-        resource.kind === 'app' &&
-        isServerDraft &&
-        !workflowStore.getState().localDraftFallbackActive
-      ) {
+      if (isServerDraft) {
         try {
           await collaborationManager.waitForPendingAcks(resource.appId)
           return await syncEnvList(nextEnvList, patch)
@@ -611,14 +593,7 @@ const EnvPanel = () => {
       if (persisted) emitVarsAndFeaturesUpdate()
       return { persisted }
     },
-    [
-      emitVarsAndFeaturesUpdate,
-      isServerDraft,
-      resource,
-      syncDraftWithResult,
-      syncEnvList,
-      workflowStore,
-    ],
+    [emitVarsAndFeaturesUpdate, isServerDraft, resource, syncDraftWithResult, syncEnvList],
   )
 
   const handleEdit = (env: EnvironmentVariable) => {

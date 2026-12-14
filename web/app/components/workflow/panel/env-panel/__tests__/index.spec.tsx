@@ -35,7 +35,10 @@ import {
 } from '@/test/console/model-provider'
 import { createConsoleQueryWrapper } from '@/test/console/query-data'
 import { createDeferred } from '@/test/deferred'
-import { createWorkflowResponseFixture } from '@/test/fixtures/workflow-response'
+import {
+  createDraftWorkflowResponseFixture,
+  createWorkflowResponseFixture,
+} from '@/test/fixtures/workflow-response'
 import { createNuqsTestRenderer } from '@/test/nuqs-testing'
 import EnvPanel from '../index'
 
@@ -126,7 +129,8 @@ vi.mock('@/service/console', async (importOriginal) => {
   return {
     ...actual,
     consoleClient: withConsoleClientResponses(actual.consoleClient, {
-      'apps.byAppId.workflows.draft.get': readDraft,
+      'apps.byAppId.workflows.draft.get': async () =>
+        createDraftWorkflowResponseFixture(await mockFetchWorkflowDraft()),
       'rag.pipelines.byPipelineId.workflows.draft.get': readDraft,
       'workspaces.current.modelProviders.byProvider.models.parameterRules.get': async ({
         params,
@@ -158,7 +162,6 @@ vi.mock(
       >()
     return {
       ...actual,
-      isDefaultSocketUrl: () => true,
       webSocketClient: Object.assign(new actual.WebSocketClient(), {
         connect: (appId: string) => mockConnectSocket(appId),
         disconnect: (appId: string) => mockDisconnectSocket(appId),

@@ -45,10 +45,7 @@ function useCollaborativeHistoryAppId() {
 }
 
 function useCollaborativeHistoryActive(appId: string | undefined) {
-  return useCallback(
-    () => Boolean(appId && collaborationManager.hasActiveDraftSession(appId)),
-    [appId],
-  )
+  return useCallback(() => Boolean(appId && collaborationManager.usesServerDraft(appId)), [appId])
 }
 
 export function useRunInUndoGroup() {
@@ -149,7 +146,7 @@ export const useWorkflowHistory = () => {
         event: WorkflowHistoryEventT,
         meta?: WorkflowHistoryEventMeta,
       ) => {
-        if (appId && collaborationManager.hasActiveDraftSession(appId)) return
+        if (appId && collaborationManager.usesServerDraft(appId)) return
         workflowHistoryStore.setState({
           workflowHistoryEvent: event,
           workflowHistoryEventMeta: meta,

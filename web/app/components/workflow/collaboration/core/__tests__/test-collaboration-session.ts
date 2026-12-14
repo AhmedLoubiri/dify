@@ -4,10 +4,8 @@ import { LoroDoc, LoroList, LoroMap } from 'loro-crdt'
 import { createWorkflowStore } from '@/app/components/workflow/store/workflow'
 import { BlockEnum } from '@/app/components/workflow/types'
 import { CollaborationManager } from '../collaboration-manager'
-import * as websocketManager from '../websocket-manager'
+import { webSocketClient } from '../websocket-manager'
 import { createSocket } from './test-socket'
-
-const { webSocketClient } = websocketManager
 
 export const createNode = (id: string, title = `Node-${id}`): Node => ({
   id,
@@ -140,7 +138,6 @@ export const createCollaborationTestEnvironment = () => {
   }
 
   const setup = () => {
-    vi.spyOn(websocketManager, 'isDefaultSocketUrl').mockReturnValue(true)
     vi.spyOn(webSocketClient, 'connect').mockImplementation((appId) => {
       const transport = transports.get(appId)
       if (!transport) throw new Error(`Missing test transport for ${appId}`)

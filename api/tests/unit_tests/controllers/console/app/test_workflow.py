@@ -9,7 +9,6 @@ from datetime import datetime
 from types import SimpleNamespace
 from typing import NoReturn
 from unittest.mock import Mock
-from uuid import uuid4
 
 import pytest
 from flask import Flask
@@ -570,7 +569,7 @@ def test_sync_draft_workflow_force_does_not_bypass_hash_conflict(
     assert sync_draft_workflow.call_args.kwargs["unique_hash"] == "stale-hash"
 
 
-def test_v2_get_draft_returns_projected_graph_and_version_vector(
+def test_get_draft_returns_projected_graph_and_version_vector(
     sqlite_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The draft response's graph and Loro cursor describe the same committed state."""
@@ -591,7 +590,7 @@ def test_v2_get_draft_returns_projected_graph_and_version_vector(
         assert session.get(WorkflowCrdtUpdate, seq) is None
 
 
-def test_v2_draft_post_fences_legacy_autosave_and_allows_explicit_clear_and_variable_patch(
+def test_draft_post_fences_legacy_autosave_and_allows_explicit_clear(
     app: Flask, sqlite_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unrefreshed tab cannot replace the graph, while an explicit clear rotates the epoch."""
@@ -612,22 +611,6 @@ def test_v2_draft_post_fences_legacy_autosave_and_allows_explicit_clear_and_vari
         ):
             handler(resource, fixture.editor, fixture.app)
         assert caught.value.code == 426
-        assert session.get(WorkflowCrdtUpdate, seq) is not None
-
-        with app.test_request_context(
-            method="POST",
-            json={
-                "_is_collaborative": True,
-                "environment_variable_patch": {
-                    "environment_variables": [
-                        {"id": str(uuid4()), "name": "shared_model", "value": "model", "value_type": "string"},
-                    ]
-                },
-            },
-        ):
-            assert handler(resource, fixture.editor, fixture.app)["result"] == "success"
-        assert stored_draft(session, fixture).environment_variables[0].name == "shared_model"
-        assert fixture.checkpoint().epoch == state.epoch
         assert session.get(WorkflowCrdtUpdate, seq) is not None
 
         with (
@@ -676,6 +659,15 @@ def test_sync_draft_workflow_rejects_non_boolean_force(
             assert response["message"] == "Invalid JSON data"
 
     workflow_service.assert_not_called()
+
+
+def test_sync_draft_workflow_rejects_standalone_environment_patch() -> None:
+    """A variable-only edit belongs to the environment variables endpoint."""
+    with pytest.raises(ValidationError) as error:
+        workflow_module.SyncDraftWorkflowPayload.model_validate(
+            {"_is_collaborative": True, "environment_variable_patch": {"deleted_environment_variable_ids": ["env-old"]}}
+        )
+    assert {issue["loc"] for issue in error.value.errors()} == {("graph",), ("features",)}
 
 
 def test_sync_draft_workflow_passes_environment_patch(app: Flask, monkeypatch: pytest.MonkeyPatch) -> None:

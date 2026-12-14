@@ -105,13 +105,13 @@ class TestWorkflowCollaborationService:
             ) as get_plan,
         ):
             if allowed:
-                result = service.join_v2_workflow_room(
+                result = service.join_workflow_room(
                     "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
                 )
                 assert result == "u-1"
             else:
                 with pytest.raises(WorkflowCollaborationNotEntitledError):
-                    service.join_v2_workflow_room(
+                    service.join_workflow_room(
                         "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
                     )
 
@@ -143,9 +143,7 @@ class TestWorkflowCollaborationService:
             ),
             pytest.raises(ValueError, match="invalid billing response"),
         ):
-            service.join_v2_workflow_room(
-                "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
-            )
+            service.join_workflow_room("wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None)
 
         assert repository.list_sessions("wf-1") == []
         assert not repository.server_heartbeat_exists("server-1")
@@ -157,7 +155,7 @@ class TestWorkflowCollaborationService:
         collaboration_service, _repository, socketio = real_service
         socketio.get_session.return_value = dict[str, object]()
 
-        result = collaboration_service.join_v2_workflow_room(
+        result = collaboration_service.join_workflow_room(
             "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
         )
 
@@ -167,7 +165,7 @@ class TestWorkflowCollaborationService:
         collaboration_service, repository, socketio = real_service
         socketio.get_session.return_value = {"user_id": "u-1", "username": "Jane", "avatar": None}
 
-        result = collaboration_service.join_v2_workflow_room(
+        result = collaboration_service.join_workflow_room(
             "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
         )
 
@@ -195,7 +193,7 @@ class TestWorkflowCollaborationService:
             ) as check_access,
             patch("services.workflow_collaboration_service.FeatureService.get_workspace_plan") as get_plan,
         ):
-            result = collaboration_service.join_v2_workflow_room(
+            result = collaboration_service.join_workflow_room(
                 "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
             )
 

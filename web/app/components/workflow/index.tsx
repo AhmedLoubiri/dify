@@ -315,10 +315,7 @@ export const Workflow = memo(
 
       debouncedSyncWorkflowDraft.cancel?.()
 
-      if (isCollaborationEnabled) {
-        if (workflowStore.getState().localDraftFallbackActive) syncWorkflowDraftWhenPageClose()
-        return
-      }
+      if (isCollaborationEnabled) return
 
       handleSyncWorkflowDraft(true, true, {
         onError: (error) => {
@@ -342,7 +339,6 @@ export const Workflow = memo(
 
     const { handleRefreshWorkflowDraft } = useWorkflowRefreshDraft()
     const handleSyncWorkflowDraftWhenPageClose = useCallback(() => {
-      if (isCollaborationEnabled && !workflowStore.getState().localDraftFallbackActive) return
       if (document.visibilityState === 'hidden') {
         syncWorkflowDraftWhenPageClose()
         return
@@ -355,27 +351,23 @@ export const Workflow = memo(
 
         setTimeout(() => handleRefreshWorkflowDraft(), 500)
       }
-    }, [
-      isCollaborationEnabled,
-      syncWorkflowDraftWhenPageClose,
-      handleRefreshWorkflowDraft,
-      workflowStore,
-    ])
-
-    const handleBeforeUnload = useCallback(() => {
-      if (!isCollaborationEnabled || workflowStore.getState().localDraftFallbackActive)
-        syncWorkflowDraftWhenPageClose()
-    }, [isCollaborationEnabled, syncWorkflowDraftWhenPageClose, workflowStore])
+    }, [syncWorkflowDraftWhenPageClose, handleRefreshWorkflowDraft, workflowStore])
 
     useEffect(() => {
+      if (isCollaborationEnabled) return
+
       document.addEventListener('visibilitychange', handleSyncWorkflowDraftWhenPageClose)
-      window.addEventListener('beforeunload', handleBeforeUnload)
+      window.addEventListener('beforeunload', syncWorkflowDraftWhenPageClose)
 
       return () => {
         document.removeEventListener('visibilitychange', handleSyncWorkflowDraftWhenPageClose)
-        window.removeEventListener('beforeunload', handleBeforeUnload)
+        window.removeEventListener('beforeunload', syncWorkflowDraftWhenPageClose)
       }
-    }, [handleSyncWorkflowDraftWhenPageClose, handleBeforeUnload])
+    }, [
+      isCollaborationEnabled,
+      handleSyncWorkflowDraftWhenPageClose,
+      syncWorkflowDraftWhenPageClose,
+    ])
 
     const handleMouseMove = useEffectEvent((e: MouseEvent) => {
       const containerClientRect = workflowContainerRef.current?.getBoundingClientRect()
@@ -466,9 +458,11 @@ export const Workflow = memo(
 
     useOnViewportChange({
       onEnd: (nextViewport) => {
-        const state = workflowStore.getState()
-        if (localViewportApp && !state.localDraftFallbackActive) {
-          if (collaborationManager.isConnected() && selectCanvasSyncMode(state) === 'live-edit')
+        if (localViewportApp) {
+          if (
+            collaborationManager.isConnected() &&
+            selectCanvasSyncMode(workflowStore.getState()) === 'live-edit'
+          )
             saveViewport(nextViewport)
           return
         }

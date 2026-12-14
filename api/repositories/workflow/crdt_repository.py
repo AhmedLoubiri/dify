@@ -56,15 +56,6 @@ class SQLAlchemyWorkflowCrdtRepository(WorkflowCrdtPersistence):
         )
         return _LockedWorkflowCrdt(self._session, draft, state)
 
-    def has_state(self, app_id: str, *, tenant_id: str) -> bool:
-        """Probe for an existing collaboration epoch without loading its snapshot."""
-        return (
-            self._session.scalar(
-                select(exists().where(WorkflowCrdtState.app_id == app_id, WorkflowCrdtState.tenant_id == tenant_id))
-            )
-            is True
-        )
-
     @override
     def has_pending_updates(self, app_id: str, *, tenant_id: str) -> bool:
         """Check the app prefix of the WAL index without touching draft or checkpoint rows."""

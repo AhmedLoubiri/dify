@@ -56,8 +56,8 @@ import WorkflowPanel from './workflow-panel'
 const DifyBuilderPanel = dynamic(() => import('@/features/dify-builder/panel'), { ssr: false })
 
 type WorkflowMainProps = Pick<WorkflowProps, 'nodes' | 'edges' | 'viewport'> & {
-  crdtEpoch?: number | null
-  crdtVersion?: string | null
+  crdtEpoch?: number
+  crdtVersion?: string
   draftHash?: string
   draftUpdatedAt?: number
 }
@@ -317,7 +317,7 @@ const WorkflowMain = ({
     let latestSuccess:
       | {
           request: number
-          response: FetchWorkflowDraftResponse
+          response: Awaited<ReturnType<typeof fetchAppWorkflowDraft>>
           previousHash: string
         }
       | undefined

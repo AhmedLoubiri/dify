@@ -21,7 +21,6 @@ export type WorkflowDraftSliceShape = {
     ragPipelineVariables?: RAGPipelineVariables
   }
   setBackupDraft: (backupDraft?: WorkflowDraftSliceShape['backupDraft']) => void
-  localDraftFallbackActive: boolean
   debouncedSyncWorkflowDraft: DebouncedFunc
   syncWorkflowDraftHash: string
   syncWorkflowDraftIsEmpty: boolean | undefined
@@ -44,7 +43,6 @@ export const createWorkflowDraftSlice: StateCreator<WorkflowDraftSliceShape> = (
   return {
     backupDraft: undefined,
     setBackupDraft: (backupDraft) => set(() => ({ backupDraft })),
-    localDraftFallbackActive: false,
     debouncedSyncWorkflowDraft: debouncedFn,
     syncWorkflowDraftHash: '',
     syncWorkflowDraftIsEmpty: undefined,
