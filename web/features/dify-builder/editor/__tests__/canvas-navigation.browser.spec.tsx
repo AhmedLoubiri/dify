@@ -108,7 +108,7 @@ vi.mock('@/features/dify-builder/panel', () => ({ default: () => null }))
 vi.mock('@/app/components/workflow-app/components/workflow-children', () => ({
   default: () => null,
 }))
-// The viewport test receives the graph projection at the collaboration boundary.
+// boundary: the viewport test supplies the recovered graph through onGraphImport without a live connection.
 vi.mock('@/app/components/workflow/collaboration/hooks/use-collaboration', () => ({
   useCollaboration: () => ({
     isEnabled: true,

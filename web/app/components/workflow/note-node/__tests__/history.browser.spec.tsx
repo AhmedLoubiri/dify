@@ -23,6 +23,7 @@ import NoteNode from '../index'
 import 'reactflow/dist/style.css'
 
 vi.mock('loro-crdt', () => browserLoro)
+// boundary: let connectCollaborativeCanvas supply an in-memory socket for note history.
 vi.mock('../../collaboration/core/websocket-manager', { spy: true })
 
 const nodeTypes = { [CUSTOM_NOTE_NODE]: NoteNode }

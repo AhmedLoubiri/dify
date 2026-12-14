@@ -17,6 +17,7 @@ import classifierDefault from '../default'
 import useConfig from '../use-config'
 
 vi.mock('loro-crdt', () => browserLoro)
+// boundary: let connectCollaborativeCanvas supply an in-memory socket for branch undo and redo.
 vi.mock('../../../collaboration/core/websocket-manager', { spy: true })
 
 const classes = [

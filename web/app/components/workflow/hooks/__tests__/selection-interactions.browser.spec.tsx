@@ -30,6 +30,7 @@ import { useSelectionInteractions } from '../use-selection-interactions'
 import 'reactflow/dist/style.css'
 
 vi.mock('loro-crdt', () => browserLoro)
+// boundary: use an in-memory socket to test undo after moving or deleting a selection.
 vi.mock('../../collaboration/core/websocket-manager', { spy: true })
 
 const nodes = [
