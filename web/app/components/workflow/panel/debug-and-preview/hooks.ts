@@ -503,8 +503,8 @@ export const useChat = (
           handleResponding(false)
           if (workflowRunningData?.result.status !== WorkflowRunningStatus.Paused) {
             if (!hasError || hasRunRequest) {
-              fetchInspectVars({})
-              invalidAllLastRun()
+              void fetchInspectVars({})
+              void invalidAllLastRun()
             }
 
             if (hasError) {
@@ -819,8 +819,8 @@ export const useChat = (
           handleResponding(false)
 
           if (workflowRunningData?.result.status !== WorkflowRunningStatus.Paused) {
-            fetchInspectVars({})
-            invalidAllLastRun()
+            void fetchInspectVars({})
+            void invalidAllLastRun()
 
             if (hasError) return
 

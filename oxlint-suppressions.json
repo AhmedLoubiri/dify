@@ -167,11 +167,6 @@
       "count": 1
     }
   },
-  "web/app/(auth)/signin/_components/turnstile.tsx": {
-    "react/exhaustive-effect-dependencies": {
-      "count": 1
-    }
-  },
   "web/app/(auth)/signin/invite-settings/page.tsx": {
     "typescript/no-floating-promises": {
       "count": 2
@@ -2245,7 +2240,7 @@
       "count": 2
     },
     "typescript/no-misused-promises": {
-      "count": 3
+      "count": 2
     }
   },
   "web/app/components/datasets/documents/detail/new-segment.tsx": {
@@ -3233,7 +3228,7 @@
   },
   "web/app/components/plugins/plugin-detail-panel/subscription-list/create/index.tsx": {
     "typescript/no-floating-promises": {
-      "count": 2
+      "count": 1
     }
   },
   "web/app/components/plugins/plugin-detail-panel/subscription-list/create/oauth-client.tsx": {
@@ -4175,11 +4170,6 @@
       "count": 6
     }
   },
-  "web/app/components/workflow/hooks/use-node-data-update.ts": {
-    "typescript/no-floating-promises": {
-      "count": 1
-    }
-  },
   "web/app/components/workflow/hooks/use-node-keyboard-interactions.ts": {
     "typescript/no-floating-promises": {
       "count": 1
@@ -4425,7 +4415,7 @@
       "count": 3
     },
     "typescript/no-explicit-any": {
-      "count": 27
+      "count": 25
     }
   },
   "web/app/components/workflow/nodes/_base/components/variable/var-reference-picker.trigger.tsx": {
@@ -4493,9 +4483,6 @@
     },
     "typescript/no-explicit-any": {
       "count": 7
-    },
-    "typescript/no-floating-promises": {
-      "count": 4
     },
     "typescript/no-misused-promises": {
       "count": 1
@@ -5424,9 +5411,6 @@
     },
     "typescript/no-explicit-any": {
       "count": 5
-    },
-    "typescript/no-floating-promises": {
-      "count": 4
     }
   },
   "web/app/components/workflow/panel/env-panel/index.tsx": {
@@ -5844,11 +5828,6 @@
       "count": 1
     }
   },
-  "web/features/agent-v2/build-draft-refresh.ts": {
-    "typescript/no-misused-promises": {
-      "count": 1
-    }
-  },
   "web/features/agent-v2/external-agent/invocation-trace.tsx": {
     "dify/prefer-react-component": {
       "count": 1
@@ -6190,9 +6169,6 @@
   },
   "web/features/new-rag/documents/row-actions/use-document-row-actions.ts": {
     "react/memo-dependencies": {
-      "count": 5
-    },
-    "typescript/no-floating-promises": {
       "count": 5
     }
   },

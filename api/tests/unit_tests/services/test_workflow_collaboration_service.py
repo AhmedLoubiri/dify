@@ -1,9 +1,7 @@
-from collections.abc import Iterator
 from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from core.rbac import RBACPermission, RBACResourceScope
@@ -12,9 +10,8 @@ from enums.account import TenantAccountRole
 from extensions.ext_redis import RedisClientWrapper
 from graphon.file import helpers as file_helpers
 from models.account import Account, Tenant, TenantAccountJoin
-from models.base import TypeBase
 from models.model import App, AppMode
-from models.workflow import Workflow, WorkflowCrdtState, WorkflowCrdtUpdate
+from models.workflow import Workflow
 from repositories.account.repository import SQLAlchemyAccountRepository
 from repositories.workflow_collaboration_repository import WorkflowCollaborationRepository
 from services.account_avatar_service import AccountAvatarService
@@ -45,24 +42,6 @@ def real_service(collaboration_redis: RedisClientWrapper) -> ServiceFixture:
     repository = WorkflowCollaborationRepository()
     socketio = Mock()
     return WorkflowCollaborationService(repository, socketio, server_id="server-1"), repository, socketio
-
-
-@pytest.fixture
-def db_session(sqlite_engine: Engine) -> Iterator[Session]:
-    """Provide a real session for tenant-scoped workflow app access and CRDT checkpoint checks."""
-    TypeBase.metadata.create_all(
-        sqlite_engine,
-        tables=[
-            Account.__table__,
-            TenantAccountJoin.__table__,
-            App.__table__,
-            Workflow.__table__,
-            WorkflowCrdtState.__table__,
-            WorkflowCrdtUpdate.__table__,
-        ],
-    )
-    with Session(sqlite_engine, expire_on_commit=False) as session:
-        yield session
 
 
 def _seed_editor_app(
@@ -108,7 +87,7 @@ class TestWorkflowCollaborationService:
     def test_join_respects_workspace_entitlement(
         self,
         real_service: ServiceFixture,
-        db_session: Session,
+        sqlite_session: Session,
         edition: DeploymentEdition,
         plan: CloudPlan,
         enabled: bool,
@@ -117,7 +96,7 @@ class TestWorkflowCollaborationService:
         service, repository, socketio = real_service
         socketio.get_session.return_value = {"user_id": "u-1", "tenant_id": "t-1"}
         socketio.manager.is_connected.return_value = True
-        _seed_editor_app(db_session, app_id="wf-1", tenant_id="t-1", user_id="u-1")
+        _seed_editor_app(sqlite_session, app_id="wf-1", tenant_id="t-1", user_id="u-1")
 
         with (
             config_overrides_context(DEPLOYMENT_EDITION=edition, ENABLE_COLLABORATION_MODE=enabled, RBAC_ENABLED=False),
@@ -127,13 +106,13 @@ class TestWorkflowCollaborationService:
         ):
             if allowed:
                 result = service.join_v2_workflow_room(
-                    "wf-1", "sid-1", session=db_session, client_epoch=None, client_version=None
+                    "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
                 )
                 assert result == "u-1"
             else:
                 with pytest.raises(WorkflowCollaborationNotEntitledError):
                     service.join_v2_workflow_room(
-                        "wf-1", "sid-1", session=db_session, client_epoch=None, client_version=None
+                        "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
                     )
 
         if edition == DeploymentEdition.CLOUD and enabled:
@@ -148,11 +127,11 @@ class TestWorkflowCollaborationService:
             socketio.emit.assert_not_called()
 
     def test_join_does_not_create_session_when_billing_fails(
-        self, real_service: ServiceFixture, db_session: Session
+        self, real_service: ServiceFixture, sqlite_session: Session
     ) -> None:
         service, repository, socketio = real_service
         socketio.get_session.return_value = {"user_id": "u-1", "tenant_id": "t-1"}
-        _seed_editor_app(db_session, app_id="wf-1", tenant_id="t-1", user_id="u-1")
+        _seed_editor_app(sqlite_session, app_id="wf-1", tenant_id="t-1", user_id="u-1")
 
         with (
             config_overrides_context(
@@ -164,7 +143,9 @@ class TestWorkflowCollaborationService:
             ),
             pytest.raises(ValueError, match="invalid billing response"),
         ):
-            service.join_v2_workflow_room("wf-1", "sid-1", session=db_session, client_epoch=None, client_version=None)
+            service.join_v2_workflow_room(
+                "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
+            )
 
         assert repository.list_sessions("wf-1") == []
         assert not repository.server_heartbeat_exists("server-1")
@@ -172,22 +153,22 @@ class TestWorkflowCollaborationService:
         socketio.enter_room.assert_not_called()
         socketio.emit.assert_not_called()
 
-    def test_join_returns_none_when_missing_user(self, real_service: ServiceFixture, db_session: Session) -> None:
+    def test_join_returns_none_when_missing_user(self, real_service: ServiceFixture, sqlite_session: Session) -> None:
         collaboration_service, _repository, socketio = real_service
-        socketio.get_session.return_value = {}
+        socketio.get_session.return_value = dict[str, object]()
 
         result = collaboration_service.join_v2_workflow_room(
-            "wf-1", "sid-1", session=db_session, client_epoch=None, client_version=None
+            "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
         )
 
         assert result is None
 
-    def test_join_returns_none_when_missing_tenant(self, real_service: ServiceFixture, db_session: Session) -> None:
+    def test_join_returns_none_when_missing_tenant(self, real_service: ServiceFixture, sqlite_session: Session) -> None:
         collaboration_service, repository, socketio = real_service
         socketio.get_session.return_value = {"user_id": "u-1", "username": "Jane", "avatar": None}
 
         result = collaboration_service.join_v2_workflow_room(
-            "wf-1", "sid-1", session=db_session, client_epoch=None, client_version=None
+            "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
         )
 
         assert result is None
@@ -196,7 +177,7 @@ class TestWorkflowCollaborationService:
         socketio.emit.assert_not_called()
 
     def test_join_returns_none_when_workflow_is_not_accessible(
-        self, real_service: ServiceFixture, db_session: Session
+        self, real_service: ServiceFixture, sqlite_session: Session
     ) -> None:
         collaboration_service, repository, socketio = real_service
         socketio.get_session.return_value = {
@@ -205,7 +186,7 @@ class TestWorkflowCollaborationService:
             "avatar": None,
             "tenant_id": "t-1",
         }
-        _seed_editor_app(db_session, app_id="wf-1", tenant_id="t-1", user_id="u-1", maintainer="owner-1")
+        _seed_editor_app(sqlite_session, app_id="wf-1", tenant_id="t-1", user_id="u-1", maintainer="owner-1")
 
         with (
             config_overrides_context(RBAC_ENABLED=True, DEPLOYMENT_EDITION=DeploymentEdition.CLOUD),
@@ -215,7 +196,7 @@ class TestWorkflowCollaborationService:
             patch("services.workflow_collaboration_service.FeatureService.get_workspace_plan") as get_plan,
         ):
             result = collaboration_service.join_v2_workflow_room(
-                "wf-1", "sid-1", session=db_session, client_epoch=None, client_version=None
+                "wf-1", "sid-1", session=sqlite_session, client_epoch=None, client_version=None
             )
 
         assert result is None
@@ -251,33 +232,35 @@ class TestWorkflowCollaborationService:
             {"user_id": "u-1", "username": "Jane", "avatar": "avatar.png", "tenant_id": "t-1"},
         )
 
-    def test_can_access_workflow_uses_session(self, real_service: ServiceFixture, db_session: Session) -> None:
+    def test_can_access_workflow_uses_session(self, real_service: ServiceFixture, sqlite_session: Session) -> None:
         collaboration_service, _repository, _socketio = real_service
-        _seed_editor_app(db_session, app_id="wf-1", tenant_id="tenant-1", user_id="user-1")
-        _seed_editor_app(db_session, app_id="wf-other", tenant_id="tenant-other", user_id="user-1")
+        _seed_editor_app(sqlite_session, app_id="wf-1", tenant_id="tenant-1", user_id="user-1")
+        _seed_editor_app(sqlite_session, app_id="wf-other", tenant_id="tenant-other", user_id="user-1")
 
         with config_overrides_context(RBAC_ENABLED=False):
-            assert collaboration_service._can_access_workflow("wf-1", "tenant-1", "user-1", session=db_session) is True
+            result = collaboration_service._can_access_workflow("wf-1", "tenant-1", "user-1", session=sqlite_session)
+
+            assert result is True
             assert (
-                collaboration_service._can_access_workflow("wf-1", "tenant-other", "user-1", session=db_session)
+                collaboration_service._can_access_workflow("wf-1", "tenant-other", "user-1", session=sqlite_session)
                 is False
             )
             assert (
-                collaboration_service._can_access_workflow("wf-other", "tenant-other", "user-1", session=db_session)
+                collaboration_service._can_access_workflow("wf-other", "tenant-other", "user-1", session=sqlite_session)
                 is True
             )
 
     def test_can_access_workflow_allows_maintainer_without_rbac_call(
-        self, real_service: ServiceFixture, db_session: Session
+        self, real_service: ServiceFixture, sqlite_session: Session
     ) -> None:
         collaboration_service, _repository, _socketio = real_service
-        _seed_editor_app(db_session, app_id="wf-1", tenant_id="tenant-1", user_id="owner-1", maintainer="owner-1")
+        _seed_editor_app(sqlite_session, app_id="wf-1", tenant_id="tenant-1", user_id="owner-1", maintainer="owner-1")
 
         with (
             config_overrides_context(RBAC_ENABLED=True),
             patch("services.workflow_collaboration_service.RBACService.CheckAccess.check") as check_access,
         ):
-            result = collaboration_service._can_access_workflow("wf-1", "tenant-1", "owner-1", session=db_session)
+            result = collaboration_service._can_access_workflow("wf-1", "tenant-1", "owner-1", session=sqlite_session)
 
         assert result is True
         check_access.assert_not_called()

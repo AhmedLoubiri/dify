@@ -52,7 +52,11 @@ export const useNodeDataUpdate = () => {
       if (getNodesReadOnly()) return
 
       handleNodeDataUpdate(payload, options)
-      handleSyncWorkflowDraft(options?.sync, options?.notRefreshWhenSyncError, options?.callback)
+      void handleSyncWorkflowDraft(
+        options?.sync,
+        options?.notRefreshWhenSyncError,
+        options?.callback,
+      )
     },
     [handleSyncWorkflowDraft, handleNodeDataUpdate, getNodesReadOnly],
   )
